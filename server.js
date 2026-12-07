@@ -1,0 +1,360 @@
+// Servidor de WorldAnti: sirve la web e inicia sesión con Steam (OpenID 2.0). Sin dependencias.
+const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+
+const PORT = process.env.PORT || 3000;
+const BASE = (process.env.BASE_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
+const KEY = process.env.STEAM_API_KEY || '';
+const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const STEAM = 'https://steamcommunity.com/openid/login';
+const ROOT = path.join(__dirname, 'public');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.mp4': 'video/mp4', '.png': 'image/png', '.jpg': 'image/jpeg' };
+const usedNonces = new Set();
+
+const sign = d => crypto.createHmac('sha256', SECRET).update(d).digest('base64url');
+const cookie = (v, age) => `wa=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${BASE.startsWith('https') ? '; Secure' : ''}`;
+
+function readSession(req) {
+  const m = /(?:^|;\s*)wa=([\w-]+)\.([\w-]+)/.exec(req.headers.cookie || '');
+  if (!m) return null;
+  const good = Buffer.from(sign(m[1])), got = Buffer.from(m[2]);
+  if (good.length !== got.length || !crypto.timingSafeEqual(good, got)) return null;
+  const s = JSON.parse(Buffer.from(m[1], 'base64url'));
+  return s.exp > Date.now() ? s : null;
+}
+
+async function verifySteam(q) {
+  const id = /^https:\/\/steamcommunity\.com\/openid\/id\/(\d{17})$/.exec(q.get('openid.claimed_id') || '');
+  const signed = (q.get('openid.signed') || '').split(',');
+  const nonce = q.get('openid.response_nonce');
+  if (!id || q.get('openid.mode') !== 'id_res' || q.get('openid.op_endpoint') !== STEAM) return null;
+  if (q.get('openid.return_to') !== `${BASE}/auth/steam/return`) return null;
+  if (!['claimed_id', 'return_to', 'response_nonce'].every(f => signed.includes(f))) return null;
+  if (!nonce || usedNonces.has(nonce)) return null;
+  const body = new URLSearchParams(q);
+  body.set('openid.mode', 'check_authentication');
+  const text = await (await fetch(STEAM, { method: 'POST', body })).text();
+  if (!/is_valid\s*:\s*true/.test(text)) return null;
+  usedNonces.add(nonce);
+  return id[1];
+}
+
+async function steamProfile(id) {
+  const user = { id, name: `Jugador ${id.slice(-4)}`, avatar: '', url: `https://steamcommunity.com/profiles/${id}`, hours: null };
+  if (!KEY) return user;
+  const api = async p => (await fetch(`https://api.steampowered.com/${p}`)).json();
+  try {
+    const p = (await api(`ISteamUser/GetPlayerSummaries/v2/?key=${KEY}&steamids=${id}`)).response.players[0];
+    Object.assign(user, { name: p.personaname, avatar: p.avatarfull });
+    const g = (await api(`IPlayerService/GetOwnedGames/v1/?key=${KEY}&steamid=${id}&include_played_free_games=1`)).response.games;
+    const l4d2 = g && g.find(x => x.appid === 550);
+    if (l4d2) user.hours = Math.round(l4d2.playtime_forever / 60);
+  } catch (e) { console.error('No se pudo leer el perfil de Steam:', e.message); }
+  return user;
+}
+
+const go = (res, to, headers = {}) => { res.writeHead(302, { Location: to, ...headers }); res.end(); };
+
+// El video se envía por partes (necesario en Safari y iPhone)
+function sendVideo(req, res, file) {
+  fs.stat(file, (err, st) => {
+    if (err) { res.writeHead(404); return res.end(); }
+    const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+    const start = m ? Number(m[1]) : 0;
+    const end = m && m[2] ? Math.min(Number(m[2]), st.size - 1) : st.size - 1;
+    if (start > end) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}` }); return res.end(); }
+    const headers = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 };
+    if (m) headers['Content-Range'] = `bytes ${start}-${end}/${st.size}`;
+    res.writeHead(m ? 206 : 200, headers);
+    fs.createReadStream(file, { start, end }).on('error', () => res.destroy()).pipe(res);
+  });
+}
+
+// ---- Configuración del servidor de juego (variables de entorno) ----
+const GAME_KEY = process.env.GAME_API_KEY || '';            // clave que usan los plugins para hablar con la web
+const GAME_ADDR = /^[\w.-]+:\d{2,5}$/.test(process.env.GAME_SERVER_ADDR || '') ? process.env.GAME_SERVER_ADDR : '';
+const GAME_PASS = process.env.GAME_SERVER_PASSWORD || '';
+const ADMINS = new Set((process.env.ADMIN_STEAMIDS || '').split(',').map(s => s.trim()).filter(Boolean));
+const TEST_SIZE = Number(process.env.TEST_SIZE) >= 2 ? Math.max(2, Number(process.env.TEST_SIZE) - Number(process.env.TEST_SIZE) % 2) : 0;
+const ACCEPT_MS = (Number(process.env.ACCEPT_SECONDS) || 20) * 1000;
+const WAIT_MS = (Number(process.env.WAIT_MINUTES) || 10) * 60000;
+const PLAY_MS = 3 * 3600000;
+const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data', 'db.json');
+if (!GAME_KEY) console.warn('Aviso: falta GAME_API_KEY, el servidor de juego no podrá enviar datos.');
+if (process.env.GAME_SERVER_ADDR && !GAME_ADDR) console.warn('Aviso: GAME_SERVER_ADDR debe tener el formato ip:puerto.');
+
+// ---- Datos guardados en un archivo JSON (jugadores y partidas) ----
+const MODOS = { '4v4': 8, '5v5': 10, '1v1': 2 };
+const MAPAS = ['Dead Center', 'Dark Carnival', 'Swamp Fever', 'Hard Rain', 'The Parish', 'No Mercy'];
+const tam = m => TEST_SIZE ? Math.min(MODOS[m], TEST_SIZE) : MODOS[m];
+let db = { players: {}, matches: [], next: 1 };
+try { db = { ...db, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) }; } catch { /* primera vez */ }
+let sucio = false;
+const guardar = () => { sucio = true; };
+function volcar() {
+  if (!sucio) return;
+  sucio = false;
+  try {
+    fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+    fs.writeFileSync(DATA_FILE + '.tmp', JSON.stringify(db));
+    fs.renameSync(DATA_FILE + '.tmp', DATA_FILE);
+  } catch (e) { console.error('No se pudo guardar los datos:', e.message); }
+}
+setInterval(volcar, 2000).unref();
+for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { volcar(); process.exit(0); });
+
+// ---- Estado en memoria: chat, presencia y colas ----
+const chat = [], vistos = new Map(), ultimoChat = new Map();
+const colas = { '4v4': [], '5v5': [], '1v1': [] };
+const ACTIVOS = ['aceptando', 'esperando', 'en_juego'];
+const activa = m => ACTIVOS.includes(m.estado);
+const jugadoresDe = m => [...m.equipos.a, ...m.equipos.b];
+const partidaDe = id => db.matches.find(m => activa(m) && jugadoresDe(m).includes(id));
+const enLinea = id => Date.now() - (vistos.get(id) || 0) < 15000;
+
+function cancelar(m, motivo, reencolar = []) {
+  Object.assign(m, { estado: 'cancelada', motivo, fin: Date.now() });
+  for (const id of reencolar) if (enLinea(id) && !colas[m.modo].includes(id)) colas[m.modo].push(id);
+  guardar();
+}
+
+function formar(modo) {
+  const n = tam(modo);
+  if (colas[modo].length < n) return;
+  const ids = colas[modo].splice(0, n).sort((a, b) => db.players[b].mmr - db.players[a].mmr);
+  const equipos = { a: [], b: [] };
+  ids.forEach((id, i) => equipos[i % 4 === 0 || i % 4 === 3 ? 'a' : 'b'].push(id));   // reparto "serpiente" por MMR
+  db.matches.push({
+    id: db.next++, modo, mapa: MAPAS[Math.random() * MAPAS.length | 0], estado: 'aceptando',
+    creada: Date.now(), limite: Date.now() + ACCEPT_MS, equipos, aceptaron: [], vistos: [], capitulos: [], delta: {}
+  });
+  guardar();
+}
+
+function limpiar() {
+  const ahora = Date.now();
+  for (const m in MODOS) colas[m] = colas[m].filter(id => enLinea(id) && !partidaDe(id));
+  for (const p of db.matches.filter(activa)) {
+    if (p.estado === 'aceptando' && ahora > p.limite) {
+      cancelar(p, 'Alguien no aceptó a tiempo.', p.aceptaron);
+      formar(p.modo);
+    } else if (p.estado === 'esperando' && ahora > p.limite) cancelar(p, 'La partida no empezó a tiempo.');
+    else if (p.estado === 'en_juego' && ahora > p.limite) cancelar(p, 'Se agotó el tiempo de la partida.');
+  }
+  const fin = db.matches.filter(m => !activa(m));
+  if (fin.length > 200) { const sobran = new Set(fin.slice(0, fin.length - 200)); db.matches = db.matches.filter(m => !sobran.has(m)); guardar(); }
+}
+
+// MMR tipo Elo: el equipo gana o pierde puntos según el resultado esperado
+function finalizar(m, sa, sb) {
+  if (!activa(m)) return;
+  const prom = ids => ids.reduce((t, id) => t + db.players[id].mmr, 0) / ids.length;
+  const esperado = 1 / (1 + 10 ** ((prom(m.equipos.b) - prom(m.equipos.a)) / 400));
+  const real = sa > sb ? 1 : sa < sb ? 0 : 0.5;
+  const d = Math.round(32 * (real - esperado));
+  for (const [lado, signo] of [['a', 1], ['b', -1]]) {
+    for (const id of m.equipos[lado]) {
+      const j = db.players[id], cambio = Math.max(-j.mmr, d * signo);
+      j.mmr += cambio; j.games++;
+      if (real !== 0.5) (real === 1) === (lado === 'a') ? j.wins++ : j.losses++;
+      m.delta[id] = cambio;
+    }
+  }
+  Object.assign(m, { estado: 'terminada', marcador: { a: sa, b: sb }, resultado: real === 1 ? 'a' : real === 0 ? 'b' : 'empate', fin: Date.now() });
+  guardar();
+}
+
+// ---- Lo que ve cada jugador ----
+const ficha = id => { const j = db.players[id] || { name: 'Jugador', avatar: '', mmr: 1000 }; return { id, name: j.name, avatar: j.avatar, mmr: j.mmr }; };
+
+function vistaPartida(m, yo) {
+  const lado = m.equipos.a.includes(yo) ? 'a' : 'b';
+  const v = {
+    id: m.id, modo: m.modo, mapa: m.mapa, estado: m.estado, motivo: m.motivo, marcador: m.marcador, restante: Math.max(0, Math.ceil((m.limite - Date.now()) / 1000)),
+    yoAcepte: m.aceptaron.includes(yo), equipo: lado,
+    a: m.equipos.a.map(id => ({ ...ficha(id), acepto: m.aceptaron.includes(id) })),
+    b: m.equipos.b.map(id => ({ ...ficha(id), acepto: m.aceptaron.includes(id) }))
+  };
+  if (m.estado === 'esperando' || m.estado === 'en_juego') {
+    v.conectar = GAME_ADDR ? {
+      addr: GAME_ADDR,
+      url: `steam://connect/${GAME_ADDR}${GAME_PASS ? '/' + encodeURIComponent(GAME_PASS) : ''}`,
+      cmd: `connect ${GAME_ADDR}${GAME_PASS ? '; password ' + GAME_PASS : ''}`
+    } : { addr: '' };
+  }
+  if (m.estado === 'terminada') {
+    v.delta = m.delta[yo];
+    v.resultado = m.resultado === 'empate' ? 'empate' : m.resultado === lado ? 'victoria' : 'derrota';
+  }
+  return v;
+}
+
+function estado(yo) {
+  limpiar();
+  const j = db.players[yo], ahora = Date.now();
+  let m = partidaDe(yo);
+  if (!m) for (let i = db.matches.length - 1; i >= 0; i--) {
+    const x = db.matches[i];
+    if (!activa(x) && jugadoresDe(x).includes(yo) && !x.vistos.includes(yo) && ahora - x.fin < 600000) { m = x; break; }
+  }
+  const admin = ADMINS.has(yo);
+  return {
+    yo: { ...ficha(yo), partidas: j.games, victorias: j.wins, derrotas: j.losses, admin },
+    online: Object.keys(db.players).filter(enLinea).map(ficha),
+    chat,
+    colas: Object.fromEntries(Object.keys(MODOS).map(k => [k, colas[k].map(ficha)])),
+    tamanos: Object.fromEntries(Object.keys(MODOS).map(k => [k, tam(k)])),
+    prueba: TEST_SIZE > 0,
+    partida: m ? vistaPartida(m, yo) : null,
+    admin: admin ? db.matches.filter(activa).map(x => ({ id: x.id, modo: x.modo, estado: x.estado, jugadores: jugadoresDe(x).map(id => db.players[id].name) })) : undefined
+  };
+}
+
+function leerTexto(req, max = 8192) {
+  return new Promise((ok, mal) => {
+    let d = '';
+    req.on('data', c => { d += c; if (d.length > max) { req.destroy(); mal(new Error('Demasiado grande')); } });
+    req.on('end', () => ok(d));
+    req.on('error', mal);
+  });
+}
+const leerJSON = async req => JSON.parse(await leerTexto(req, 2000)) || {};
+
+async function api(req, res, ruta, user) {
+  const enviar = (codigo, datos) => {
+    res.writeHead(codigo, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(datos));
+  };
+  if (ruta === '/api/me') return enviar(200, { user });
+  if (!user) return enviar(401, { error: 'Sin sesión' });
+  const id = user.id, nuevo = !db.players[id];
+  const j = db.players[id] || (db.players[id] = { mmr: 1000, games: 0, wins: 0, losses: 0 });
+  if (nuevo || j.name !== user.name || j.avatar !== user.avatar) { j.name = user.name; j.avatar = user.avatar; guardar(); }
+  vistos.set(id, Date.now());
+
+  if (req.method === 'POST') {
+    if (!(req.headers['content-type'] || '').startsWith('application/json')) return enviar(415, {});
+    const body = await leerJSON(req);
+    limpiar();
+    if (ruta === '/api/chat') {
+      const texto = String(body.texto || '').trim().slice(0, 200);
+      if (texto && Date.now() - (ultimoChat.get(id) || 0) > 800) {
+        ultimoChat.set(id, Date.now());
+        chat.push({ name: j.name, avatar: j.avatar, texto, hora: Date.now() });
+        if (chat.length > 60) chat.shift();
+      }
+    } else if (ruta === '/api/cola') {
+      for (const k in MODOS) colas[k] = colas[k].filter(x => x !== id);
+      if (Object.hasOwn(MODOS, body.modo) && !partidaDe(id)) { colas[body.modo].push(id); formar(body.modo); }
+    } else if (ruta === '/api/aceptar') {
+      const m = partidaDe(id);
+      if (m && m.estado === 'aceptando' && m.id === body.id && !m.aceptaron.includes(id)) {
+        m.aceptaron.push(id);
+        if (m.aceptaron.length === jugadoresDe(m).length) Object.assign(m, { estado: 'esperando', limite: Date.now() + WAIT_MS });
+        guardar();
+      }
+    } else if (ruta === '/api/cerrar') {
+      const m = db.matches.find(x => x.id === body.id);
+      if (m && !activa(m) && jugadoresDe(m).includes(id) && !m.vistos.includes(id)) { m.vistos.push(id); guardar(); }
+    } else if (ruta === '/api/admin') {
+      if (!ADMINS.has(id)) return enviar(403, { error: 'Solo administradores' });
+      const m = db.matches.find(x => x.id === body.id && activa(x));
+      if (m && body.accion === 'cancelar') cancelar(m, 'Cancelada por un administrador.');
+      if (m && body.accion === 'resultado') {
+        const a = Number(body.a), b = Number(body.b);
+        if (Number.isFinite(a) && Number.isFinite(b) && a >= 0 && b >= 0 && a < 1e5 && b < 1e5) finalizar(m, a, b);
+      }
+    } else return enviar(404, {});
+  }
+  enviar(200, estado(id));
+}
+
+// ---- Endpoints para los plugins del servidor de juego (CEDAPug + System2) ----
+// El plugin envía formularios: players={json}&apiKey=...  o  rankData=[json]&apiKey=...
+const esId = s => typeof s === 'string' && /^\d{17}$/.test(s);
+function partidaPorJugadores(ids, estados) {
+  return db.matches.find(m => estados.includes(m.estado) && ids.filter(i => jugadoresDe(m).includes(i)).length >= Math.max(1, Math.ceil(jugadoresDe(m).length / 2)));
+}
+
+async function game(req, res, ruta) {
+  const out = (codigo, texto) => { res.writeHead(codigo, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(texto); };
+  if (req.method !== 'POST') return out(405, 'Usa POST');
+  if (!GAME_KEY) return out(503, 'WorldAnti: falta GAME_API_KEY en la web.');
+  const form = new URLSearchParams(await leerTexto(req));
+  const dada = Buffer.from(form.get('apiKey') || ''), real = Buffer.from(GAME_KEY);
+  if (dada.length !== real.length || !crypto.timingSafeEqual(dada, real)) return out(401, 'WorldAnti: clave incorrecta.');
+  limpiar();
+
+  if (ruta === 'cedaping') return out(200, 'WorldAnti: conexion correcta con la web.');
+
+  if (ruta === 'gameregionmap') {                       // empieza la primera ronda: ¿es una partida nuestra?
+    let datos; try { datos = JSON.parse(form.get('players')); } catch { return out(200, '0'); }
+    const ids = (Array.isArray(datos.players) ? datos.players : []).filter(esId);
+    const m = partidaPorJugadores(ids, ['esperando', 'en_juego']);
+    if (!m) return out(200, '0');
+    if (m.estado === 'esperando') Object.assign(m, { estado: 'en_juego', limite: Date.now() + PLAY_MS, inicio: Date.now() });
+    m.mapaReal = String(datos.map || '').slice(0, 60);
+    guardar();
+    const prom = jugadoresDe(m).reduce((t, i) => t + db.players[i].mmr, 0) / jugadoresDe(m).length;
+    return out(200, prom < 1500 ? '1' : prom < 2000 ? '2' : '3');   // el plugin lo muestra como Novice / Intermediate / Expert
+  }
+
+  if (ruta === 'rankdata') {                            // marcador de cada capítulo y resultado final
+    let datos; try { datos = JSON.parse(form.get('rankData')); } catch { return out(400, 'JSON inválido'); }
+    if (!Array.isArray(datos) || datos.length < 3) return out(400, 'Datos incompletos');
+    const [info, h1, h2] = datos;
+    const eq1 = (h1.players || []).map(p => p.steamId).filter(esId), eq2 = (h2.players || []).map(p => p.steamId).filter(esId);
+    const m = partidaPorJugadores([...eq1, ...eq2], ['esperando', 'en_juego']);
+    if (!m) return out(200, 'sin partida');
+    const cuenta = (lista, lado) => lista.filter(i => m.equipos[lado].includes(i)).length;
+    const uno = cuenta(eq1, 'a') + cuenta(eq2, 'b') >= cuenta(eq1, 'b') + cuenta(eq2, 'a');   // ¿el equipo 1 del plugin es nuestro A?
+    const [pa, pb] = uno ? [Number(h1.score) || 0, Number(h2.score) || 0] : [Number(h2.score) || 0, Number(h1.score) || 0];
+    if (info.isGameEnd) finalizar(m, pa, pb);
+    else {
+      if (m.estado === 'esperando') Object.assign(m, { estado: 'en_juego', limite: Date.now() + PLAY_MS, inicio: Date.now() });
+      m.capitulos.push({ mapa: String(info.map || '').slice(0, 60), a: pa, b: pb });
+      m.marcador = { a: m.capitulos.reduce((t, c) => t + c.a, 0), b: m.capitulos.reduce((t, c) => t + c.b, 0) };
+      guardar();
+    }
+    return out(200, 'ok');
+  }
+  return out(404, 'No disponible');
+}
+
+http.createServer(async (req, res) => {
+  try {
+    const u = new URL(req.url, BASE);
+    if (u.pathname === '/auth/steam') {
+      return go(res, `${STEAM}?` + new URLSearchParams({
+        'openid.ns': 'http://specs.openid.net/auth/2.0',
+        'openid.mode': 'checkid_setup',
+        'openid.return_to': `${BASE}/auth/steam/return`,
+        'openid.realm': BASE,
+        'openid.identity': 'http://specs.openid.net/auth/2.0/identifier_select',
+        'openid.claimed_id': 'http://specs.openid.net/auth/2.0/identifier_select'
+      }));
+    }
+    if (u.pathname === '/auth/steam/return') {
+      const id = await verifySteam(u.searchParams);
+      if (!id) return go(res, '/index.html?error=1');
+      const data = Buffer.from(JSON.stringify({ ...(await steamProfile(id)), exp: Date.now() + 864e5 })).toString('base64url');
+      return go(res, '/panel.html', { 'Set-Cookie': cookie(`${data}.${sign(data)}`, 86400) });
+    }
+    if (u.pathname === '/auth/logout') return go(res, '/index.html', { 'Set-Cookie': cookie('', 0) });
+    if (u.pathname === '/api/me') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ user: readSession(req) }));
+    }
+    if (u.pathname.startsWith('/game/')) return game(req, res, u.pathname.slice(6));
+    if (u.pathname.startsWith('/api/')) return api(req, res, u.pathname, readSession(req));
+    const file = path.join(ROOT, u.pathname === '/' ? 'index.html' : u.pathname);
+    if (!file.startsWith(ROOT + path.sep) || !TYPES[path.extname(file)]) { res.writeHead(404); return res.end('No encontrado'); }
+    if (path.extname(file) === '.mp4') return sendVideo(req, res, file);
+    fs.readFile(file, (err, data) => {
+      res.writeHead(err ? 404 : 200, { 'Content-Type': err ? 'text/plain' : TYPES[path.extname(file)] });
+      res.end(err ? 'No encontrado' : data);
+    });
+  } catch (e) {
+    console.error(e);
+    res.writeHead(500); res.end('Error del servidor');
+  }
+}).listen(PORT, () => console.log(`WorldAnti en ${BASE}`));

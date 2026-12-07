@@ -1,0 +1,162 @@
+// Pantalla 2. Con servidor, el chat, las colas y las partidas son reales entre usuarios conectados.
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const MODOS = { '4v4': 'Versus', '5v5': 'Versus', '1v1': 'Duelo' };
+const rango = m => m >= 2000 ? 'VETERAN' : m >= 1500 ? 'SOLDIER' : 'NOVICE';
+const foto = (j, g = '') => j.avatar ? `<img class="foto ${g}" src="${esc(j.avatar)}" alt="">` : `<span class="foto ${g}">${esc([...j.name][0] || '?')}</span>`;
+let demo = false, local, enCurso = false, cuentaFin = 0;
+const previo = {};
+
+// Solo actualiza si cambió (evita parpadeos)
+const poner = (id, html) => { if (previo[id] === html) return false; previo[id] = html; $(id).innerHTML = html; return true; };
+
+// Tarjetas de cola. Para poner imágenes: public/img/4v4.png, 5v5.png y 1v1.png
+$('colas').innerHTML = Object.entries(MODOS).map(([m, tipo]) => `
+  <article class="modo" data-m="${m}" style="padding:0">
+    <div class="arte"><span>${m}</span><img src="img/${m}.png" alt="" onerror="this.remove()"></div>
+    <div style="min-width:0">
+      <div class="cabeza">
+        <div><h3>${m}</h3><small id="s-${m}">${tipo.toUpperCase()}</small><br><small id="n-${m}"></small></div>
+        <button type="button" class="unirse" data-m="${m}">Unirse</button>
+      </div>
+      <div class="huecos" id="h-${m}"></div>
+    </div>
+  </article>`).join('');
+
+const equipoHTML = (lista, titulo, mostrarAcepto) => `<div><h4>${titulo}</h4>${lista.map(j =>
+  `<div class="fila">${foto(j)}<b>${esc(j.name)}</b><small>${j.mmr} MMR</small>${mostrarAcepto ? `<span class="der">${j.acepto ? '✔' : '…'}</span>` : ''}</div>`).join('')}</div>`;
+
+function htmlPartida(p) {
+  const cab = `<h2>${p.modo} · ${esc(p.mapa)}</h2>`;
+  const equipos = mostrar => `<div class="equipos">${equipoHTML(p.a, p.equipo === 'a' ? 'Tu equipo (A)' : 'Equipo A', mostrar)}${equipoHTML(p.b, p.equipo === 'b' ? 'Tu equipo (B)' : 'Equipo B', mostrar)}</div>`;
+  if (p.estado === 'aceptando') return `${cab}<p>Partida encontrada. Acepta en <b id="cuenta"></b> s o se cancelará.</p>${equipos(true)}
+    ${p.yoAcepte ? '<p class="dim">Esperando a los demás jugadores…</p>' : `<button type="button" class="enviar grande" data-act="aceptar" data-id="${p.id}">Aceptar partida</button>`}`;
+  if (p.estado === 'esperando' || p.estado === 'en_juego') {
+    const c = p.conectar || {};
+    const conectar = c.addr ? `<a class="enviar grande enlace" href="${esc(c.url)}">Conectar al servidor</a>
+      <button type="button" class="unirse" data-act="copiar" data-cmd="${esc(c.cmd)}">Copiar comando</button><code>${esc(c.cmd)}</code>`
+      : '<p class="dim">El servidor de juego todavía no está configurado.</p>';
+    const marc = p.marcador ? `<p class="marcador">Marcador A <b>${p.marcador.a}</b> – <b>${p.marcador.b}</b> B</p>` : '';
+    return `${cab}<p>${p.estado === 'esperando' ? 'Entra al servidor. La partida empieza cuando estén todos.' : 'Partida en curso.'}</p>${marc}${equipos(false)}<div class="conectar">${conectar}</div>`;
+  }
+  if (p.estado === 'terminada') {
+    const t = { victoria: 'VICTORIA', derrota: 'DERROTA', empate: 'EMPATE' }[p.resultado];
+    const d = p.delta || 0;
+    return `${cab}<p class="resultado ${p.resultado}">${t} <span class="mmr-azul">${d > 0 ? '+' : ''}${d} MMR</span></p>
+      <p class="marcador">Marcador A <b>${p.marcador.a}</b> – <b>${p.marcador.b}</b> B</p>${equipos(false)}<button type="button" class="unirse" data-act="cerrar" data-id="${p.id}">Cerrar</button>`;
+  }
+  return `${cab}<p>Partida cancelada. ${esc(p.motivo || '')}</p><button type="button" class="unirse" data-act="cerrar" data-id="${p.id}">Cerrar</button>`;
+}
+
+function pintar(e) {
+  const yo = e.yo;
+  poner('perfil', `${foto(yo, 'grande')}
+    <div><h3>${esc(yo.name)}</h3><span class="rango">${rango(yo.mmr)}</span><br><span class="mmr-azul">${yo.mmr}</span> <small>MMR</small>
+    ${yo.id ? `<br><small>SteamID ${esc(yo.id)}</small>` : ''}</div>
+    <div class="cifras"><div><b>${yo.partidas ?? 0}</b><small>PARTIDAS</small></div><div><b>${yo.victorias ?? 0}</b><small>VICTORIAS</small></div><div><b>${yo.derrotas ?? 0}</b><small>DERROTAS</small></div>
+    ${yo.id ? `<a class="btn" target="_blank" rel="noopener" href="https://steamcommunity.com/profiles/${esc(yo.id)}">Ver perfil</a>` : ''}</div>`);
+
+  const abajo = $('chat').scrollHeight - $('chat').scrollTop - $('chat').clientHeight < 40;
+  const cambio = poner('chat', e.chat.map(c => `<div class="fila">${foto(c)}<p><b>${esc(c.name)}:</b> ${esc(c.texto)}</p><time>${new Date(c.hora).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}</time></div>`).join('') || '<p class="dim">Todavía no hay mensajes.</p>');
+  if (cambio && abajo) $('chat').scrollTop = $('chat').scrollHeight;
+
+  $('total').textContent = `${e.online.length} ${e.online.length === 1 ? 'jugador' : 'jugadores'}`;
+  poner('online', e.online.map(j => `<div class="fila">${foto(j)}<b>${esc(j.name)}</b><small>${rango(j.mmr)}</small><span class="der"><span class="mmr-azul">${j.mmr}</span> MMR</span></div>`).join(''));
+
+  $('banner').hidden = !e.prueba;
+  if (e.prueba) $('banner').textContent = 'Modo de prueba: las colas se llenan con menos jugadores que en una partida normal.';
+
+  // Partida activa o resultado reciente
+  const p = e.partida;
+  $('partida').hidden = !p;
+  if (p) { poner('partida', htmlPartida(p)); cuentaFin = Date.now() + p.restante * 1000; }
+  const ocupado = Boolean(p && ['aceptando', 'esperando', 'en_juego'].includes(p.estado));
+
+  const miModo = Object.keys(MODOS).find(m => e.colas[m].some(j => j.id === yo.id));
+  for (const m of Object.keys(MODOS)) {
+    const total = e.tamanos[m], lista = e.colas[m];
+    $('s-' + m).textContent = `${MODOS[m].toUpperCase()} · ${total} JUGADORES`;
+    $('n-' + m).textContent = `${lista.length}/${total} en cola`;
+    $('h-' + m).style.setProperty('--col', total <= 2 ? 2 : total / 2);
+    poner('h-' + m, Array.from({ length: total }, (_, i) => {
+      const j = lista[i];
+      return j ? `<div class="hueco ${j.id === yo.id ? 'yo' : ''}">${foto(j)}<b>${esc(j.name)}${j.id === yo.id ? ' (tú)' : ''}</b><small>${j.mmr} MMR</small></div>` : '<div class="hueco">Buscando…</div>';
+    }).join(''));
+    const b = document.querySelector(`.unirse[data-m="${m}"]`);
+    b.textContent = miModo === m ? 'Salir de cola' : 'Unirse';
+    b.disabled = ocupado || Boolean(miModo && miModo !== m);
+  }
+
+  // Panel de administración (solo para los SteamID de ADMIN_STEAMIDS)
+  $('admin').hidden = !e.admin;
+  if (e.admin) poner('admin-lista', e.admin.map(x => `<div class="fila admin-fila"><span>#${x.id} · ${x.modo} · ${x.estado}<br><small>${x.jugadores.map(esc).join(', ')}</small></span>
+    <span class="der"><input type="number" min="0" aria-label="Puntos A" value="0" data-a="${x.id}"> – <input type="number" min="0" aria-label="Puntos B" value="0" data-b="${x.id}">
+    <button type="button" class="unirse" data-adm="resultado" data-id="${x.id}">Aplicar resultado</button>
+    <button type="button" class="unirse" data-adm="cancelar" data-id="${x.id}">Cancelar</button></span></div>`).join('') || '<p class="dim">No hay partidas activas.</p>');
+}
+
+async function pedir(ruta, datos) {
+  if (demo) {
+    if (ruta === 'api/chat') local.chat.push({ ...local.yo, texto: datos.texto, hora: Date.now() });
+    if (ruta === 'api/cola') for (const m in MODOS) local.colas[m] = m === datos.modo ? [local.yo] : [];
+    return pintar(local);
+  }
+  const r = await fetch(ruta, datos && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos) });
+  if (r.status === 401) return location.replace('index.html');
+  if (!r.ok) throw new Error(r.status);
+  pintar(await r.json());
+}
+
+const sinConexion = () => $('aviso').textContent = 'Sin conexión con el servidor. Reintentando…';
+
+$('colas').onclick = ev => {
+  const b = ev.target.closest('.unirse');
+  if (b) pedir('api/cola', { modo: b.textContent === 'Unirse' ? b.dataset.m : null }).catch(sinConexion);
+};
+$('partida').onclick = ev => {
+  const b = ev.target.closest('[data-act]');
+  if (!b) return;
+  if (b.dataset.act === 'copiar') {
+    navigator.clipboard.writeText(b.dataset.cmd).then(() => { b.textContent = 'Copiado'; }, () => { b.textContent = 'Copia el texto de abajo'; });
+    return;
+  }
+  const id = Number(b.dataset.id);
+  pedir(b.dataset.act === 'aceptar' ? 'api/aceptar' : 'api/cerrar', { id }).catch(sinConexion);
+};
+$('admin').onclick = ev => {
+  const b = ev.target.closest('[data-adm]');
+  if (!b) return;
+  const id = Number(b.dataset.id), val = k => Number(document.querySelector(`[data-${k}="${id}"]`).value) || 0;
+  pedir('api/admin', { accion: b.dataset.adm, id, a: val('a'), b: val('b') }).catch(sinConexion);
+};
+$('form').onsubmit = ev => {
+  ev.preventDefault();
+  const texto = $('texto').value.trim();
+  if (!texto) return;
+  $('texto').value = '';
+  pedir('api/chat', { texto }).catch(sinConexion);
+};
+// Cuenta regresiva de "Aceptar partida"
+setInterval(() => { const c = $('cuenta'); if (c) c.textContent = Math.max(0, Math.ceil((cuentaFin - Date.now()) / 1000)); }, 300);
+
+(async () => {
+  try {
+    const { user } = await (await fetch('api/me')).json();
+    if (!user) return location.replace('index.html');
+  } catch {
+    demo = true;
+    const yo = { id: '', name: 'Invitado', mmr: 1000, partidas: 0, victorias: 0, derrotas: 0 };
+    local = { yo, online: [yo], chat: [], colas: { '4v4': [], '5v5': [], '1v1': [] }, tamanos: { '4v4': 8, '5v5': 10, '1v1': 2 }, partida: null, prueba: false };
+    $('salir').href = 'index.html';
+    $('aviso').textContent = 'Modo demostración: el chat y la cola solo se ven en este equipo.';
+    return pintar(local);
+  }
+  const ciclo = async () => {
+    if (enCurso) return;
+    enCurso = true;
+    try { await pedir('api/estado'); $('aviso').textContent = ''; } catch { sinConexion(); }
+    enCurso = false;
+  };
+  ciclo();
+  setInterval(ciclo, 2000);
+})();

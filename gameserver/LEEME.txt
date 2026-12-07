@@ -1,0 +1,35 @@
+CONECTAR EL SERVIDOR DE L4D2 CON WORLDANTI
+==========================================
+La web recibe los datos de la partida desde los plugins de CEDAPug (detect y rank),
+que usan la extension System2. No se usa cedapug.com ni su clave.
+
+EN LA WEB (Render o tu PC) agrega estas variables:
+  GAME_API_KEY          texto largo inventado por ti (la misma que pondras en el servidor de juego)
+  GAME_SERVER_ADDR      ip:puerto del servidor de L4D2, por ejemplo 123.45.67.89:27015
+  GAME_SERVER_PASSWORD  (opcional) contrasena del servidor
+  ADMIN_STEAMIDS        tu SteamID de 17 digitos (sale en tu perfil de la pagina)
+  TEST_SIZE             (solo para pruebas) 2 = las colas se llenan con 2 jugadores
+
+EN EL SERVIDOR DE JUEGO:
+ 1. Instala System2 v3.3.2 y left4dhooks. Tambien hace falta un plugin de ready-up
+    (el que avisa cuando la ronda empieza; Zonemod lo incluye).
+ 2. Linux: apt-get install lib32stdc++6 y borra bin/libgcc_s.so.1 y bin/libstdc++.so.6
+    de la carpeta del juego, o System2 no carga.
+ 3. Del repositorio de CEDAPug copia SOLO estos dos plugins a addons/sourcemod/plugins/ :
+        l4d2_cedapug_detect.smx
+        l4d2_cedapug_rank.smx
+    (No actives sub, robocop ni restarter: esperan otras respuestas, y restarter
+     cierra el servidor a la fuerza al terminar.)
+ 4. Copia cedapug_settings.txt (esta carpeta) a addons/sourcemod/data/ y edita:
+        apiKey = tu GAME_API_KEY
+        url    = https://TU-WEB/game/        (con la barra final)
+ 5. Reinicia el servidor y, dentro del juego como admin, escribe:  sm_cedaping
+    Debe salir en el chat: "WorldAnti: conexion correcta con la web."
+
+IMPORTANTE
+ - Los plugins solo avisan UNA vez por ejecucion. Despues de cada partida recarga:
+        sm plugins reload l4d2_cedapug_detect
+        sm plugins reload l4d2_cedapug_rank
+ - La web NO cambia el mapa del servidor: el mapa que muestra es una sugerencia y
+   alguien debe cargarlo. Los resultados se guardan igual con el mapa que se juegue.
+ - Los plugins estan hechos para 4v4. Con 1v1 o 5v5 no avisaran de la partida.
