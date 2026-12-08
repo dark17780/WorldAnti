@@ -276,7 +276,10 @@ function partidaPorJugadores(ids, estados) {
 }
 
 async function game(req, res, ruta) {
-  const out = (codigo, texto) => { res.writeHead(codigo, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(texto); };
+  const out = (codigo, texto) => {
+    console.log(`[game] ${ruta} -> ${codigo} ${String(texto).slice(0, 60)}`);   // se ve en Render > Logs (nunca incluye claves)
+    res.writeHead(codigo, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(texto);
+  };
   if (req.method !== 'POST') return out(405, 'Usa POST');
   if (!GAME_KEY) return out(503, 'WorldAnti: falta GAME_API_KEY en la web.');
   const form = new URLSearchParams(await leerTexto(req));
