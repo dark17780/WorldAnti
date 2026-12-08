@@ -1,0 +1,21 @@
+COMPILAR EL PLUGIN RESERVE (Windows)
+====================================
+El repositorio de CEDAPug no trae reserve compilado, asi que hay que compilarlo una vez.
+
+1. Descarga SourceMod para Windows (version 1.11 o 1.12) desde https://www.sourcemod.net/downloads.php
+   y descomprimelo en cualquier carpeta.
+2. Abre la carpeta  addons\sourcemod\scripting  de ese SourceMod.
+3. Copia aqui el archivo  l4d2_cedapug_reserve.sp  de esta carpeta.
+4. Copia el CONTENIDO de la carpeta  include  de esta carpeta dentro de
+   addons\sourcemod\scripting\include  (acepta mezclar carpetas; si pregunta por
+   archivos repetidos, deja los que ya estaban).
+5. Arrastra  l4d2_cedapug_reserve.sp  encima de  compile.exe.
+   Sale  compiled\l4d2_cedapug_reserve.smx  (no debe decir "Error", los avisos "warning" no importan).
+6. Sube ese .smx a  left4dead2/addons/sourcemod/plugins/  del servidor y escribe en la consola:
+        sm plugins load l4d2_cedapug_reserve
+
+Que hace: cuando alguien entra al servidor, pregunta a la web si esta en una partida activa
+(o es administrador de ADMIN_STEAMIDS). Si no, lo expulsa con "reserved for WorldAnti games".
+IMPORTANTE: con reserve activo, tus amigos solo podran entrar al servidor si estan en una partida
+de la web. Para pruebas libres, descarga el plugin: sm plugins unload l4d2_cedapug_reserve
+(Los .sp de esta carpeta son una version modificada: no expulsa si la web no responde y no cierra el servidor.)

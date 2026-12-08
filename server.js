@@ -78,6 +78,8 @@ const TEST_SIZE = Number(process.env.TEST_SIZE) >= 2 ? Math.max(2, Number(proces
 const ACCEPT_MS = (Number(process.env.ACCEPT_SECONDS) || 20) * 1000;
 const WAIT_MS = (Number(process.env.WAIT_MINUTES) || 10) * 60000;
 const PLAY_MS = 3 * 3600000;
+const BAN_MIN = process.env.BAN_MINUTES === undefined ? 30 : Math.max(0, Number(process.env.BAN_MINUTES) || 0);   // base del baneo (0 = no banear nunca); se multiplica x1, x4, x24, x96 si reincide
+const NOSHOW_MS = (process.env.NOSHOW_SECONDS === undefined ? 120 : Math.max(0, Number(process.env.NOSHOW_SECONDS) || 0)) * 1000;                                      // tiempo mínimo en espera antes de que /game/startban pueda banear a los ausentes
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data', 'db.json');
 if (!GAME_KEY) console.warn('Aviso: falta GAME_API_KEY, el servidor de juego no podrá enviar datos.');
 if (process.env.GAME_SERVER_ADDR && !GAME_ADDR) console.warn('Aviso: GAME_SERVER_ADDR debe tener el formato ip:puerto.');
@@ -86,7 +88,7 @@ if (process.env.GAME_SERVER_ADDR && !GAME_ADDR) console.warn('Aviso: GAME_SERVER
 const MODOS = { '4v4': 8, '5v5': 10, '1v1': 2 };
 const MAPAS = ['Dead Center', 'Dark Carnival', 'Swamp Fever', 'Hard Rain', 'The Parish', 'No Mercy'];
 const tam = m => TEST_SIZE ? Math.min(MODOS[m], TEST_SIZE) : MODOS[m];
-let db = { players: {}, matches: [], next: 1 };
+let db = { players: {}, matches: [], bans: {}, next: 1 };
 try { db = { ...db, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) }; } catch { /* primera vez */ }
 let sucio = false;
 const guardar = () => { sucio = true; };
@@ -110,6 +112,26 @@ const activa = m => ACTIVOS.includes(m.estado);
 const jugadoresDe = m => [...m.equipos.a, ...m.equipos.b];
 const partidaDe = id => db.matches.find(m => activa(m) && jugadoresDe(m).includes(id));
 const enLinea = id => Date.now() - (vistos.get(id) || 0) < 15000;
+
+// ---- Baneos y sustitutos (plugins robocop y sub) ----
+const MOTIVOS = { GAME_LEFT: 'abandonar la partida', GAME_AFK: 'inactividad', GAME_READYUP: 'no ponerse listo a tiempo', GAME_NOSHOW: 'no presentarse al servidor' };
+const baneo = id => { const b = db.bans[id]; return b && b.hasta > Date.now() ? b : null; };
+const hace = ms => { const m = Math.ceil(ms / 60000); return m < 90 ? `${m} min` : `${Math.round(m / 60)} h`; };
+function banear(id, motivo) {
+  if (!BAN_MIN || ADMINS.has(id) || !db.players[id]) return 0;
+  const n = (db.bans[id] && db.bans[id].n || 0), min = BAN_MIN * [1, 4, 24, 96][Math.min(n, 3)];
+  db.bans[id] = { hasta: Date.now() + min * 60000, motivo, n: n + 1, nombre: db.players[id].name };
+  for (const k in colas) colas[k] = colas[k].filter(x => x !== id);
+  guardar();
+  return min;
+}
+function pedirSustituto(m, id) {
+  m.subs = m.subs || [];
+  if (!jugadoresDe(m).includes(id) || m.subs.some(x => x.id === id)) return false;
+  m.subs.push({ id, desde: Date.now() });
+  guardar();
+  return true;
+}
 
 function cancelar(m, motivo, reencolar = []) {
   Object.assign(m, { estado: 'cancelada', motivo, fin: Date.now() });
@@ -196,7 +218,11 @@ function estado(yo) {
     const x = db.matches[i];
     if (!activa(x) && jugadoresDe(x).includes(yo) && !x.vistos.includes(yo) && ahora - x.fin < 600000) { m = x; break; }
   }
-  const admin = ADMINS.has(yo);
+  const admin = ADMINS.has(yo), b = baneo(yo);
+  const libre = !m || !activa(m);
+  const sustitutos = b || !libre ? [] : db.matches.filter(x => (x.estado === 'esperando' || x.estado === 'en_juego') && (x.subs || []).length).flatMap(x =>
+    x.subs.map(s => ({ partida: x.id, sale: s.id, modo: x.modo, mapa: x.mapaReal || x.mapa, estado: x.estado, marcador: x.marcador || null,
+      equipo: x.equipos.a.includes(s.id) ? 'a' : 'b', nombre: ficha(s.id).name, mmr: ficha(s.id).mmr })));
   return {
     yo: { ...ficha(yo), partidas: j.games, victorias: j.wins, derrotas: j.losses, admin },
     online: Object.keys(db.players).filter(enLinea).map(ficha),
@@ -205,6 +231,9 @@ function estado(yo) {
     tamanos: Object.fromEntries(Object.keys(MODOS).map(k => [k, tam(k)])),
     prueba: TEST_SIZE > 0,
     partida: m ? vistaPartida(m, yo) : null,
+    ban: b ? { restante: Math.ceil((b.hasta - ahora) / 1000), motivo: MOTIVOS[b.motivo] || b.motivo } : null,
+    sustitutos,
+    bans: admin ? Object.entries(db.bans).filter(([, x]) => x.hasta > ahora).map(([id, x]) => ({ id, nombre: x.nombre, restante: Math.ceil((x.hasta - ahora) / 1000), motivo: MOTIVOS[x.motivo] || x.motivo })) : undefined,
     admin: admin ? db.matches.filter(activa).map(x => ({ id: x.id, modo: x.modo, estado: x.estado, jugadores: jugadoresDe(x).map(id => db.players[id].name) })) : undefined
   };
 }
@@ -244,19 +273,31 @@ async function api(req, res, ruta, user) {
       }
     } else if (ruta === '/api/cola') {
       for (const k in MODOS) colas[k] = colas[k].filter(x => x !== id);
-      if (Object.hasOwn(MODOS, body.modo) && !partidaDe(id)) { colas[body.modo].push(id); formar(body.modo); }
+      if (Object.hasOwn(MODOS, body.modo) && !partidaDe(id) && !baneo(id)) { colas[body.modo].push(id); formar(body.modo); }
     } else if (ruta === '/api/aceptar') {
       const m = partidaDe(id);
       if (m && m.estado === 'aceptando' && m.id === body.id && !m.aceptaron.includes(id)) {
         m.aceptaron.push(id);
-        if (m.aceptaron.length === jugadoresDe(m).length) Object.assign(m, { estado: 'esperando', limite: Date.now() + WAIT_MS });
+        if (m.aceptaron.length === jugadoresDe(m).length) Object.assign(m, { estado: 'esperando', limite: Date.now() + WAIT_MS, espera: Date.now() });
         guardar();
       }
     } else if (ruta === '/api/cerrar') {
       const m = db.matches.find(x => x.id === body.id);
       if (m && !activa(m) && jugadoresDe(m).includes(id) && !m.vistos.includes(id)) { m.vistos.push(id); guardar(); }
+    } else if (ruta === '/api/sustituir') {
+      const m = db.matches.find(x => x.id === body.id && (x.estado === 'esperando' || x.estado === 'en_juego'));
+      const hueco = m && (m.subs || []).find(x => x.id === body.sale);
+      if (hueco && !partidaDe(id) && !baneo(id)) {
+        const lado = m.equipos.a.includes(hueco.id) ? 'a' : 'b';
+        m.equipos[lado] = m.equipos[lado].map(x => x === hueco.id ? id : x);
+        m.subs = m.subs.filter(x => x !== hueco);
+        (m.sustituciones = m.sustituciones || []).push({ sale: hueco.id, entra: id, hora: Date.now() });
+        for (const k in colas) colas[k] = colas[k].filter(x => x !== id);
+        guardar();
+      }
     } else if (ruta === '/api/admin') {
       if (!ADMINS.has(id)) return enviar(403, { error: 'Solo administradores' });
+      if (body.accion === 'desbanear' && db.bans[body.jugador]) { delete db.bans[body.jugador]; guardar(); return enviar(200, estado(id)); }
       const m = db.matches.find(x => x.id === body.id && activa(x));
       if (m && body.accion === 'cancelar') cancelar(m, 'Cancelada por un administrador.');
       if (m && body.accion === 'resultado') {
@@ -276,10 +317,12 @@ function partidaPorJugadores(ids, estados) {
 }
 
 async function game(req, res, ruta) {
-  const out = (codigo, texto) => {
+  const out = (codigo, texto, tipo = 'text/plain; charset=utf-8') => {
     console.log(`[game] ${ruta} -> ${codigo} ${String(texto).slice(0, 60)}`);   // se ve en Render > Logs (nunca incluye claves)
-    res.writeHead(codigo, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(texto);
+    res.writeHead(codigo, { 'Content-Type': tipo, 'Cache-Control': 'no-store' }); res.end(texto);
   };
+  const json = (datos, codigo = 200) => out(codigo, JSON.stringify(datos), 'application/json');
+  const limpio = t => String(t).replace(/[{}%\n\r]/g, '').slice(0, 40);   // el chat del juego interpreta {colores} y %
   if (req.method !== 'POST') return out(405, 'Usa POST');
   if (!GAME_KEY) return out(503, 'WorldAnti: falta GAME_API_KEY en la web.');
   const form = new URLSearchParams(await leerTexto(req));
@@ -319,6 +362,42 @@ async function game(req, res, ruta) {
       guardar();
     }
     return out(200, 'ok');
+  }
+
+  if (ruta === 'reserve') {                             // plugin reserve: ¿puede este jugador estar en el servidor?
+    let d; try { d = JSON.parse(form.get('data')); } catch { return json({ client: 0, isPlayer: false }); }
+    const id = String(d.steamId || ''), cliente = Number(d.client) | 0;
+    return json({ client: cliente, isPlayer: esId(id) && (ADMINS.has(id) || db.matches.some(m => activa(m) && jugadoresDe(m).includes(id))) });
+  }
+
+  if (ruta === 'asksub') {                              // plugin sub: !sub en el chat del juego
+    let d; try { d = JSON.parse(form.get('subData')); } catch { return out(200, '{green}WorldAnti: {default}No se pudo leer la solicitud.'); }
+    const id = String(d.steamId || '');
+    const m = db.matches.find(x => (x.estado === 'esperando' || x.estado === 'en_juego') && jugadoresDe(x).includes(id));
+    if (!m) return out(200, '{green}WorldAnti: {default}No estas en una partida de WorldAnti.');
+    return out(200, pedirSustituto(m, id) ? '{green}WorldAnti: {default}Se busco un sustituto. Aparece en la web, en Matchmaking.' : '{green}WorldAnti: {default}Ya hay una solicitud de sustituto para ti.');
+  }
+
+  if (ruta === 'ban2') {                                // plugin robocop: pide banear a un jugador
+    const id = String(form.get('steamId') || ''), motivo = String(form.get('reason') || '');
+    const m = db.matches.find(x => (x.estado === 'esperando' || x.estado === 'en_juego') && jugadoresDe(x).includes(id));
+    const min = m && esId(id) && Object.hasOwn(MOTIVOS, motivo) ? banear(id, motivo) : 0;
+    if (!min) return json({ isBanned: false, message: '' });
+    if (m.estado === 'en_juego' && motivo !== 'GAME_READYUP') pedirSustituto(m, id);
+    return json({ isBanned: true, message: `{green}WorldAnti: {default}${limpio(db.players[id].name)} fue baneado ${hace(min * 60000)} por ${MOTIVOS[motivo]}.` });
+  }
+
+  if (ruta === 'startban') {                            // plugin robocop: la partida tardó en empezar, banear a los que no llegaron
+    let presentes; try { presentes = JSON.parse(form.get('players')); } catch { return out(200, ''); }
+    presentes = (Array.isArray(presentes) ? presentes : []).filter(esId);
+    const hoy = Date.now();
+    const cand = db.matches.filter(m => m.estado === 'esperando' && hoy - (m.espera || m.limite - WAIT_MS) >= NOSHOW_MS)
+      .map(m => ({ m, n: presentes.filter(i => jugadoresDe(m).includes(i)).length })).filter(x => x.n > 0).sort((a, b) => b.n - a.n)[0];
+    if (!cand) return out(200, '');
+    const ausentes = jugadoresDe(cand.m).filter(i => !presentes.includes(i));
+    const baneados = ausentes.filter(i => banear(i, 'GAME_NOSHOW')).length;
+    cancelar(cand.m, 'Alguien no se presentó al servidor.', jugadoresDe(cand.m).filter(i => presentes.includes(i) || !ausentes.includes(i)));
+    return out(200, `{green}WorldAnti: {default}Partida cancelada: ${ausentes.length} jugador(es) no se presentaron${baneados ? ' y fueron baneados' : ''}.`);
   }
   return out(404, 'No disponible');
 }

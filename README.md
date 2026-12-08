@@ -33,5 +33,3 @@ Ver `gameserver/LEEME.txt`. Variables nuevas en `.env.example`.
 - Los plugins detect y rank envían la partida y el marcador a `/game/...`. Con el resultado final se calcula el MMR (tipo Elo).
 - Jugadores, MMR y partidas se guardan en `data/db.json`. En el plan gratis de Render ese archivo se pierde al dormirse o reiniciar; para que dure, aloja la web en el mismo equipo que el servidor de juego.
 - Los administradores (`ADMIN_STEAMIDS`) ven un panel para cancelar una partida o cargar un resultado de prueba.
-# WorldAnti
-# WorldAnti

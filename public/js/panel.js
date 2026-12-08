@@ -72,6 +72,17 @@ function pintar(e) {
   if (p) { poner('partida', htmlPartida(p)); cuentaFin = Date.now() + p.restante * 1000; }
   const ocupado = Boolean(p && ['aceptando', 'esperando', 'en_juego'].includes(p.estado));
 
+  // Baneo (robocop): no puede entrar a la cola mientras dure
+  const ban = e.ban;
+  $('ban').hidden = !ban;
+  if (ban) $('ban').textContent = `Estás baneado por ${ban.motivo}. Podrás volver a la cola en ${tiempo(ban.restante)}.`;
+
+  // Partidas en curso que necesitan un sustituto (plugin sub: !sub)
+  const sust = e.sustitutos || [];
+  $('sustitutos').hidden = !sust.length;
+  poner('sust-lista', sust.map(s => `<div class="fila admin-fila"><span>${s.modo} · ${esc(s.mapa)} · equipo ${s.equipo.toUpperCase()}${s.marcador ? ` · marcador ${s.marcador.a}–${s.marcador.b}` : ''}<br><small>Reemplaza a ${esc(s.nombre)} (${s.mmr} MMR)</small></span>
+    <span class="der"><button type="button" class="unirse" data-sust="${s.partida}" data-sale="${esc(s.sale)}">Ser sustituto</button></span></div>`).join(''));
+
   const miModo = Object.keys(MODOS).find(m => e.colas[m].some(j => j.id === yo.id));
   for (const m of Object.keys(MODOS)) {
     const total = e.tamanos[m], lista = e.colas[m];
@@ -84,7 +95,7 @@ function pintar(e) {
     }).join(''));
     const b = document.querySelector(`.unirse[data-m="${m}"]`);
     b.textContent = miModo === m ? 'Salir de cola' : 'Unirse';
-    b.disabled = ocupado || Boolean(miModo && miModo !== m);
+    b.disabled = ocupado || Boolean(ban) || Boolean(miModo && miModo !== m);
   }
 
   // Panel de administración (solo para los SteamID de ADMIN_STEAMIDS)
@@ -93,6 +104,8 @@ function pintar(e) {
     <span class="der"><input type="number" min="0" aria-label="Puntos A" value="0" data-a="${x.id}"> – <input type="number" min="0" aria-label="Puntos B" value="0" data-b="${x.id}">
     <button type="button" class="unirse" data-adm="resultado" data-id="${x.id}">Aplicar resultado</button>
     <button type="button" class="unirse" data-adm="cancelar" data-id="${x.id}">Cancelar</button></span></div>`).join('') || '<p class="dim">No hay partidas activas.</p>');
+  if (e.admin) poner('admin-bans', (e.bans || []).map(x => `<div class="fila admin-fila"><span>${esc(x.nombre || x.id)} · ${esc(x.motivo)}<br><small>Quedan ${tiempo(x.restante)}</small></span>
+    <span class="der"><button type="button" class="unirse" data-adm="desbanear" data-jug="${esc(x.id)}">Quitar baneo</button></span></div>`).join('') || '<p class="dim">No hay jugadores baneados.</p>');
 }
 
 async function pedir(ruta, datos) {
@@ -107,6 +120,7 @@ async function pedir(ruta, datos) {
   pintar(await r.json());
 }
 
+const tiempo = s => s < 90 ? `${s} s` : s < 5400 ? `${Math.ceil(s / 60)} min` : `${Math.round(s / 3600)} h`;
 const sinConexion = () => $('aviso').textContent = 'Sin conexión con el servidor. Reintentando…';
 
 $('colas').onclick = ev => {
@@ -123,9 +137,14 @@ $('partida').onclick = ev => {
   const id = Number(b.dataset.id);
   pedir(b.dataset.act === 'aceptar' ? 'api/aceptar' : 'api/cerrar', { id }).catch(sinConexion);
 };
+$('sust-lista').onclick = ev => {
+  const b = ev.target.closest('[data-sust]');
+  if (b) pedir('api/sustituir', { id: Number(b.dataset.sust), sale: b.dataset.sale }).catch(sinConexion);
+};
 $('admin').onclick = ev => {
   const b = ev.target.closest('[data-adm]');
   if (!b) return;
+  if (b.dataset.adm === 'desbanear') return pedir('api/admin', { accion: 'desbanear', jugador: b.dataset.jug }).catch(sinConexion);
   const id = Number(b.dataset.id), val = k => Number(document.querySelector(`[data-${k}="${id}"]`).value) || 0;
   pedir('api/admin', { accion: b.dataset.adm, id, a: val('a'), b: val('b') }).catch(sinConexion);
 };

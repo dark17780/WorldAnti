@@ -65,3 +65,5 @@
 .admin-fila .der{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-left:0}
 .admin-fila input{width:70px;background:#191919;border:1px solid var(--line);color:var(--fg);padding:6px;border-radius:3px;font:inherit}
 @media(max-width:700px){.equipos{grid-template-columns:minmax(0,1fr)}}
+.banner.ban{border-color:#7a1f1f;background:#2a0b0b;color:#ff6b5b}
+.sustitutos{margin-bottom:14px}

@@ -9,6 +9,9 @@ EN LA WEB (Render o tu PC) agrega estas variables:
   GAME_SERVER_PASSWORD  (opcional) contrasena del servidor
   ADMIN_STEAMIDS        tu SteamID de 17 digitos (sale en tu perfil de la pagina)
   TEST_SIZE             (solo para pruebas) 2 = las colas se llenan con 2 jugadores
+  BAN_MINUTES           (opcional) minutos base de baneo, 30 por defecto; 0 = nunca banear.
+                        Si reincide: x4, x24, x96. Los administradores nunca son baneados.
+  NOSHOW_SECONDS        (opcional) espera minima antes de banear a los que no llegaron (120)
 
 EN EL SERVIDOR DE JUEGO:
  1. Instala System2 v3.3.2 y left4dhooks. Tambien hace falta un plugin de ready-up
@@ -18,8 +21,13 @@ EN EL SERVIDOR DE JUEGO:
  3. Del repositorio de CEDAPug copia SOLO estos dos plugins a addons/sourcemod/plugins/ :
         l4d2_cedapug_detect.smx
         l4d2_cedapug_rank.smx
-    (No actives sub, robocop ni restarter: esperan otras respuestas, y restarter
-     cierra el servidor a la fuerza al terminar.)
+    Plugins opcionales (la web ya los soporta; actívalos de uno en uno y prueba):
+        l4d2_cedapug_reserve  solo entran jugadores de una partida activa (ver reserve/COMPILAR.txt)
+        l4d2_cedapug_sub      !sub en el chat del juego abre una solicitud de sustituto en la web
+        l4d2_cedapug_robocop  banea por abandonar / AFK / no ponerse listo (la web bloquea la cola)
+        l4d2_cedapug_restarter  al terminar la partida expulsa a todos y CIERRA el servidor a la fuerza.
+                              Solo sirve si tu hosting lo vuelve a encender solo. Con restarter ya no
+                              hace falta recargar detect y rank a mano. Pruebalo antes de usarlo.
  4. Copia cedapug_settings.txt (esta carpeta) a addons/sourcemod/data/ y edita:
         apiKey = tu GAME_API_KEY
         url    = https://TU-WEB/game/        (con la barra final)
