@@ -79,7 +79,7 @@ const ACCEPT_MS = (Number(process.env.ACCEPT_SECONDS) || 20) * 1000;
 const WAIT_MS = (Number(process.env.WAIT_MINUTES) || 10) * 60000;
 const PLAY_MS = 3 * 3600000;
 const BAN_MIN = process.env.BAN_MINUTES === undefined ? 30 : Math.max(0, Number(process.env.BAN_MINUTES) || 0);   // base del baneo (0 = no banear nunca); se multiplica x1, x4, x24, x96 si reincide
-const CIERRE_MS = (process.env.CIERRE_SECONDS === undefined ? 90 : Math.max(0, Number(process.env.CIERRE_SECONDS) || 0)) * 1000;   // tras un baneo el plugin termina el juego; si no llega marcador, se cierra la partida
+const CIERRE_MS = (process.env.CIERRE_SECONDS === undefined ? 20 : Math.max(0, Number(process.env.CIERRE_SECONDS) || 0)) * 1000;   // tras un baneo el plugin termina el juego; si no llega marcador, se cierra la partida
 const NOSHOW_MS = (process.env.NOSHOW_SECONDS === undefined ? 120 : Math.max(0, Number(process.env.NOSHOW_SECONDS) || 0)) * 1000;                                      // tiempo mínimo en espera antes de que /game/startban pueda banear a los ausentes
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data', 'db.json');
 if (!GAME_KEY) console.warn('Aviso: falta GAME_API_KEY, el servidor de juego no podrá enviar datos.');
