@@ -89,7 +89,11 @@ if (process.env.GAME_SERVER_ADDR && !GAME_ADDR) console.warn('Aviso: GAME_SERVER
 const MODOS = { '4v4': 8, '5v5': 10, '1v1': 2 };
 const MAPAS = ['Dead Center', 'Dark Carnival', 'Swamp Fever', 'Hard Rain', 'The Parish', 'No Mercy'];
 const CODIGOS = { 'Dead Center': 'c1m1_hotel', 'Dark Carnival': 'c2m1_highway', 'Swamp Fever': 'c3m1_plankroad', 'Hard Rain': 'c4m1_milltown_a', 'The Parish': 'c5m1_waterfront', 'No Mercy': 'c8m1_apartment' };   // campaña -> primer mapa
-const MATCH_CFG = ((process.env.MATCH_CONFIG === undefined ? 'zonemod' : process.env.MATCH_CONFIG).trim().match(/^[\w-]{1,40}$/) || [''])[0];   // carpeta del modo en el servidor (vacío = no cargar modo)
+const nombreModo = v => ((v || '').trim().match(/^[\w-]{1,40}$/) || [''])[0];
+const MATCH_CFG = Object.fromEntries(['4v4', '5v5', '1v1'].map(k => {   // MATCH_CONFIG_4V4 / _5V5 / _1V1; si falta, usa MATCH_CONFIG (por defecto zonemod); vacío = no cargar modo
+  const propio = process.env['MATCH_CONFIG_' + k.toUpperCase()];
+  return [k, nombreModo(propio !== undefined ? propio : process.env.MATCH_CONFIG === undefined ? 'zonemod' : process.env.MATCH_CONFIG)];
+}));
 const tam = m => TEST_SIZE ? Math.min(MODOS[m], TEST_SIZE) : MODOS[m];
 let db = { players: {}, matches: [], bans: {}, next: 1 };
 try { db = { ...db, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) }; } catch { /* primera vez */ }
@@ -370,7 +374,7 @@ async function game(req, res, ruta) {
 
   if (ruta === 'pending') {                             // plugin worldanti_loader: ¿hay una partida lista para cargar modo y mapa?
     const m = db.matches.filter(x => x.estado === 'esperando').sort((a, b) => a.id - b.id)[0];
-    return out(200, m && CODIGOS[m.mapa] ? `${m.id}|${MATCH_CFG}|${CODIGOS[m.mapa]}` : '0');
+    return out(200, m && CODIGOS[m.mapa] ? `${m.id}|${MATCH_CFG[m.modo]}|${CODIGOS[m.mapa]}` : '0');
   }
 
   if (ruta === 'reserve') {                             // plugin reserve: ¿puede este jugador estar en el servidor?
