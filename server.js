@@ -324,6 +324,7 @@ function partidaPorJugadores(ids, estados) {
   return db.matches.find(m => estados.includes(m.estado) && ids.filter(i => jugadoresDe(m).includes(i)).length >= Math.max(1, Math.ceil(jugadoresDe(m).length / 2)));
 }
 
+let ultimoModo = '';   // último modo que se pidió cargar (solo en memoria)
 async function game(req, res, ruta) {
   const out = (codigo, texto, tipo = 'text/plain; charset=utf-8') => {
     if (!(ruta === 'pending' && texto === '0')) console.log(`[game] ${ruta} -> ${codigo} ${String(texto).slice(0, 60)}`);   // se ve en Render > Logs (nunca incluye claves)
@@ -374,7 +375,11 @@ async function game(req, res, ruta) {
 
   if (ruta === 'pending') {                             // plugin worldanti_loader: ¿hay una partida lista para cargar modo y mapa?
     const m = db.matches.filter(x => x.estado === 'esperando').sort((a, b) => a.id - b.id)[0];
-    return out(200, m && CODIGOS[m.mapa] ? `${m.id}|${MATCH_CFG[m.modo]}|${CODIGOS[m.mapa]}` : '0');
+    if (!m || !CODIGOS[m.mapa] || m.entregada) return out(200, '0');   // cada partida se entrega una sola vez (evita bucles de recarga)
+    m.entregada = Date.now(); guardar();
+    const cfg = MATCH_CFG[m.modo], igual = cfg && cfg === ultimoModo ? 1 : 0;   // igual = ya se cargó ese mismo modo antes
+    if (cfg) ultimoModo = cfg;
+    return out(200, `${m.id}|${cfg}|${CODIGOS[m.mapa]}|${igual}`);
   }
 
   if (ruta === 'reserve') {                             // plugin reserve: ¿puede este jugador estar en el servidor?
