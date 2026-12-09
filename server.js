@@ -79,6 +79,7 @@ const ACCEPT_MS = (Number(process.env.ACCEPT_SECONDS) || 20) * 1000;
 const WAIT_MS = (Number(process.env.WAIT_MINUTES) || 10) * 60000;
 const PLAY_MS = 3 * 3600000;
 const BAN_MIN = process.env.BAN_MINUTES === undefined ? 30 : Math.max(0, Number(process.env.BAN_MINUTES) || 0);   // base del baneo (0 = no banear nunca); se multiplica x1, x4, x24, x96 si reincide
+const CIERRE_MS = (process.env.CIERRE_SECONDS === undefined ? 90 : Math.max(0, Number(process.env.CIERRE_SECONDS) || 0)) * 1000;   // tras un baneo el plugin termina el juego; si no llega marcador, se cierra la partida
 const NOSHOW_MS = (process.env.NOSHOW_SECONDS === undefined ? 120 : Math.max(0, Number(process.env.NOSHOW_SECONDS) || 0)) * 1000;                                      // tiempo mínimo en espera antes de que /game/startban pueda banear a los ausentes
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data', 'db.json');
 if (!GAME_KEY) console.warn('Aviso: falta GAME_API_KEY, el servidor de juego no podrá enviar datos.');
@@ -161,6 +162,7 @@ function limpiar() {
       formar(p.modo);
     } else if (p.estado === 'esperando' && ahora > p.limite) cancelar(p, 'La partida no empezó a tiempo.');
     else if (p.estado === 'en_juego' && ahora > p.limite) cancelar(p, 'Se agotó el tiempo de la partida.');
+    if (activa(p) && p.cierre && ahora > p.cierre) cancelar(p, 'La partida terminó antes de registrar un marcador.');
   }
   const fin = db.matches.filter(m => !activa(m));
   if (fin.length > 200) { const sobran = new Set(fin.slice(0, fin.length - 200)); db.matches = db.matches.filter(m => !sobran.has(m)); guardar(); }
@@ -383,7 +385,8 @@ async function game(req, res, ruta) {
     const m = db.matches.find(x => (x.estado === 'esperando' || x.estado === 'en_juego') && jugadoresDe(x).includes(id));
     const min = m && esId(id) && Object.hasOwn(MOTIVOS, motivo) ? banear(id, motivo) : 0;
     if (!min) return json({ isBanned: false, message: '' });
-    if (m.estado === 'en_juego' && motivo !== 'GAME_READYUP') pedirSustituto(m, id);
+    m.cierre = Date.now() + CIERRE_MS;   // robocop termina el juego tras el baneo: si rank no manda un final, se cierra sola
+    guardar();
     return json({ isBanned: true, message: `{green}WorldAnti: {default}${limpio(db.players[id].name)} fue baneado ${hace(min * 60000)} por ${MOTIVOS[motivo]}.` });
   }
 
