@@ -1,4 +1,5 @@
 #include <sourcemod>
+#include <sdktools>
 #include <left4dhooks>
 #include <json>
 #include <l4d2_cedapug>

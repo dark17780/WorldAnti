@@ -1,0 +1,20 @@
+WORLDANTI LOADER (carga solo el modo y el mapa)
+================================================
+1. Compilalo igual que reserve (ver ../reserve/COMPILAR.txt): copia l4d2_worldanti_loader.sp a
+   addons\sourcemod\scripting y arrastralo sobre compile.exe. Los include ya los tienes copiados.
+2. Sube  compiled\l4d2_worldanti_loader.smx  a  left4dead2/addons/sourcemod/plugins/
+   y en la consola:  sm plugins load l4d2_worldanti_loader
+3. En Render > Environment agrega  MATCH_CONFIG  con el nombre de la carpeta del modo, es lo que
+   escribes despues de !match / sm_forcematch (por ejemplo  zonemod). Si no la pones, usa "zonemod".
+   Si lo dejas VACIO, solo cambia el mapa y no carga ningun modo.
+
+Como funciona: cuando todos aceptan la partida (estado "esperando"), la web le dice al plugin el modo y el
+mapa. El plugin ejecuta  sm_forcematch <modo>  y 15 segundos despues  changelevel <mapa>.
+Solo ejecuta nombres con letras, numeros, guion y guion bajo.
+
+Notas:
+ - La web sortea la campania (Dead Center, Dark Carnival, Swamp Fever, Hard Rain, The Parish, No Mercy)
+   y carga su primer mapa. La tarjeta de la partida muestra la misma campania.
+ - El plugin pregunta cada 5 segundos. Eso mantiene despierta la web de Render mientras el servidor este
+   encendido (consume horas del plan gratis, alcanza para un servicio las 24 h).
+ - Si el modo ya estaba cargado, solo cambia el mapa.
