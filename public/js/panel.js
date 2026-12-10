@@ -4,7 +4,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const MODOS = { '4v4': 'Versus', '5v5': 'Versus', '1v1': 'Duelo' };
 const rango = m => m >= 2000 ? 'VETERAN' : m >= 1500 ? 'SOLDIER' : 'NOVICE';
 const foto = (j, g = '') => j.avatar ? `<img class="foto ${g}" src="${esc(j.avatar)}" alt="">` : `<span class="foto ${g}">${esc([...j.name][0] || '?')}</span>`;
-let demo = false, local, enCurso = false, cuentaFin = 0;
+let demo = false, local, enCurso = false, cuentaFin = 0, votoFin = 0;
 const previo = {};
 
 // Solo actualiza si cambió (evita parpadeos)
@@ -27,17 +27,20 @@ const equipoHTML = (lista, titulo, mostrarAcepto) => `<div><h4>${titulo}</h4>${l
   `<div class="fila">${foto(j)}<b>${esc(j.name)}</b><small>${j.mmr} MMR</small>${mostrarAcepto ? `<span class="der">${j.acepto ? '✔' : '…'}</span>` : ''}</div>`).join('')}</div>`;
 
 function htmlPartida(p) {
-  const cab = `<h2>${p.modo} · ${esc(p.mapa)}</h2>`;
+  const cab = `<h2>${p.modo}${p.mapa ? ` · ${esc(p.mapa)}` : ''}</h2>`;
   const equipos = mostrar => `<div class="equipos">${equipoHTML(p.a, p.equipo === 'a' ? 'Tu equipo (A)' : 'Equipo A', mostrar)}${equipoHTML(p.b, p.equipo === 'b' ? 'Tu equipo (B)' : 'Equipo B', mostrar)}</div>`;
   if (p.estado === 'aceptando') return `${cab}<p>Partida encontrada. Acepta en <b id="cuenta"></b> s o se cancelará.</p>${equipos(true)}
     ${p.yoAcepte ? '<p class="dim">Esperando a los demás jugadores…</p>' : `<button type="button" class="enviar grande" data-act="aceptar" data-id="${p.id}">Aceptar partida</button>`}`;
   if (p.estado === 'esperando' || p.estado === 'en_juego') {
-    const c = p.conectar || {};
-    const conectar = c.addr ? `<a class="enviar grande enlace" href="${esc(c.url)}">Conectar al servidor</a>
+    const c = p.conectar || {}, v = p.votacion;
+    const conectar = v && !v.cerrada ? '<p class="dim">Los datos para conectarte aparecerán cuando termine la votación.</p>' : c.addr ? `<a class="enviar grande enlace" href="${esc(c.url)}">Conectar al servidor</a>
       <button type="button" class="unirse" data-act="copiar" data-cmd="${esc(c.cmd)}">Copiar comando</button><code>${esc(c.cmd)}</code>`
       : '<p class="dim">El servidor de juego todavía no está configurado.</p>';
+    const votar = v && !v.cerrada ? `<div class="votacion"><p>Vota el mapa. Se cierra en <b id="cuenta-voto"></b> s.</p><div class="votos">${v.opciones.map(o =>
+      `<button type="button" class="voto${v.miVoto === o.mapa ? ' elegido' : ''}" data-act="votar" data-id="${p.id}" data-mapa="${esc(o.mapa)}"><span>${esc(o.mapa)}</span><b>${o.votos}</b></button>`).join('')}</div></div>`
+      : v ? `<p class="dim">Mapa elegido por votación: ${v.opciones.map(o => `${esc(o.mapa)} (${o.votos})`).join(' · ')}</p>` : '';
     const marc = p.marcador ? `<p class="marcador">Marcador A <b>${p.marcador.a}</b> – <b>${p.marcador.b}</b> B</p>` : '';
-    return `${cab}<p>${p.estado === 'esperando' ? 'Entra al servidor. La partida empieza cuando estén todos.' : 'Partida en curso.'}</p>${marc}${equipos(false)}<div class="conectar">${conectar}</div>`;
+    return `${cab}<p>${p.estado === 'esperando' ? 'Entra al servidor. La partida empieza cuando estén todos.' : 'Partida en curso.'}</p>${votar}${marc}${equipos(false)}<div class="conectar">${conectar}</div>`;
   }
   if (p.estado === 'terminada') {
     const t = { victoria: 'VICTORIA', derrota: 'DERROTA', empate: 'EMPATE' }[p.resultado];
@@ -69,7 +72,7 @@ function pintar(e) {
   // Partida activa o resultado reciente
   const p = e.partida;
   $('partida').hidden = !p;
-  if (p) { poner('partida', htmlPartida(p)); cuentaFin = Date.now() + p.restante * 1000; }
+  if (p) { poner('partida', htmlPartida(p)); cuentaFin = Date.now() + p.restante * 1000; if (p.votacion) votoFin = Date.now() + p.votacion.restante * 1000; }
   const ocupado = Boolean(p && ['aceptando', 'esperando', 'en_juego'].includes(p.estado));
 
   // Baneo (robocop): no puede entrar a la cola mientras dure
@@ -99,7 +102,13 @@ function pintar(e) {
   }
 
   // Panel de administración (solo para los SteamID de ADMIN_STEAMIDS)
-  $('admin').hidden = !e.admin;
+  $('btn-admin').hidden = !e.admin;
+  if (!e.admin) cerrarAdmin();
+  else {
+    const n = e.admin.length + (e.bans || []).length;
+    $('adm-n').hidden = !n;
+    $('adm-n').textContent = n;
+  }
   if (e.admin) poner('admin-lista', e.admin.map(x => `<div class="fila admin-fila"><span>#${x.id} · ${x.modo} · ${x.estado}<br><small>${x.jugadores.map(esc).join(', ')}</small></span>
     <span class="der"><input type="number" min="0" aria-label="Puntos A" value="0" data-a="${x.id}"> – <input type="number" min="0" aria-label="Puntos B" value="0" data-b="${x.id}">
     <button type="button" class="unirse" data-adm="resultado" data-id="${x.id}">Aplicar resultado</button>
@@ -135,12 +144,30 @@ $('partida').onclick = ev => {
     return;
   }
   const id = Number(b.dataset.id);
+  if (b.dataset.act === 'votar') return pedir('api/votar', { id, mapa: b.dataset.mapa }).catch(sinConexion);
   pedir(b.dataset.act === 'aceptar' ? 'api/aceptar' : 'api/cerrar', { id }).catch(sinConexion);
 };
 $('sust-lista').onclick = ev => {
   const b = ev.target.closest('[data-sust]');
   if (b) pedir('api/sustituir', { id: Number(b.dataset.sust), sale: b.dataset.sale }).catch(sinConexion);
 };
+// Ventana de administración (botón "Admin" de la cabecera, solo visible para administradores)
+let abridor = null;
+function cerrarAdmin() {
+  if ($('admin').hidden) return;
+  $('admin').hidden = true;
+  document.body.classList.remove('modal-abierto');
+  if (abridor) abridor.focus();
+}
+$('btn-admin').onclick = () => {
+  abridor = $('btn-admin');
+  $('admin').hidden = false;
+  document.body.classList.add('modal-abierto');
+  $('admin-cerrar').focus();
+};
+$('admin-cerrar').onclick = cerrarAdmin;
+$('admin').addEventListener('mousedown', ev => { if (ev.target === $('admin')) cerrarAdmin(); });
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape') cerrarAdmin(); });
 $('admin').onclick = ev => {
   const b = ev.target.closest('[data-adm]');
   if (!b) return;
@@ -156,7 +183,10 @@ $('form').onsubmit = ev => {
   pedir('api/chat', { texto }).catch(sinConexion);
 };
 // Cuenta regresiva de "Aceptar partida"
-setInterval(() => { const c = $('cuenta'); if (c) c.textContent = Math.max(0, Math.ceil((cuentaFin - Date.now()) / 1000)); }, 300);
+setInterval(() => {
+  const c = $('cuenta'); if (c) c.textContent = Math.max(0, Math.ceil((cuentaFin - Date.now()) / 1000));
+  const v = $('cuenta-voto'); if (v) v.textContent = Math.max(0, Math.ceil((votoFin - Date.now()) / 1000));
+}, 300);
 
 (async () => {
   try {

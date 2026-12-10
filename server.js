@@ -7,7 +7,7 @@ const KEY = process.env.STEAM_API_KEY || '';
 const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const STEAM = 'https://steamcommunity.com/openid/login';
 const ROOT = path.join(__dirname, 'public');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.mp4': 'video/mp4', '.png': 'image/png', '.jpg': 'image/jpeg' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.mp4': 'video/mp4', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 const usedNonces = new Set();
 
 const sign = d => crypto.createHmac('sha256', SECRET).update(d).digest('base64url');
@@ -76,6 +76,8 @@ const GAME_PASS = process.env.GAME_SERVER_PASSWORD || '';
 const ADMINS = new Set((process.env.ADMIN_STEAMIDS || '').split(',').map(s => s.trim()).filter(Boolean));
 const TEST_SIZE = Number(process.env.TEST_SIZE) >= 2 ? Math.max(2, Number(process.env.TEST_SIZE) - Number(process.env.TEST_SIZE) % 2) : 0;
 const ACCEPT_MS = (Number(process.env.ACCEPT_SECONDS) || 20) * 1000;
+const VOTE_MS = (process.env.VOTE_SECONDS !== undefined && process.env.VOTE_SECONDS !== '' && Number.isFinite(Number(process.env.VOTE_SECONDS)) ? Math.max(0, Number(process.env.VOTE_SECONDS)) : 30) * 1000;   // tiempo para votar el mapa
+const REENTREGA_MS = (Number(process.env.REDELIVER_SECONDS) || 120) * 1000;   // si el plugin no confirma (ack) la carga, se reenvia la partida
 const WAIT_MS = (Number(process.env.WAIT_MINUTES) || 10) * 60000;
 const PLAY_MS = 3 * 3600000;
 const BAN_MIN = process.env.BAN_MINUTES === undefined ? 30 : Math.max(0, Number(process.env.BAN_MINUTES) || 0);   // base del baneo (0 = no banear nunca); se multiplica x1, x4, x24, x96 si reincide
@@ -153,9 +155,27 @@ function formar(modo) {
   const equipos = { a: [], b: [] };
   ids.forEach((id, i) => equipos[i % 4 === 0 || i % 4 === 3 ? 'a' : 'b'].push(id));   // reparto "serpiente" por MMR
   db.matches.push({
-    id: db.next++, modo, mapa: MAPAS[Math.random() * MAPAS.length | 0], estado: 'aceptando',
+    id: db.next++, modo, mapa: null, estado: 'aceptando',
     creada: Date.now(), limite: Date.now() + ACCEPT_MS, equipos, aceptaron: [], vistos: [], capitulos: [], delta: {}
   });
+  guardar();
+}
+
+const VOTAN = new Set(['4v4', '5v5']);   // modos con votación de mapa
+// Votación de mapa: 3 opciones al azar; gana la más votada (empate o sin votos: al azar entre las empatadas)
+function abrirVotacion(m) {
+  if (!VOTAN.has(m.modo)) { m.mapa = MAPAS[Math.random() * MAPAS.length | 0]; return; }   // 1v1: son solo 2, el mapa va al azar sin votación
+  const opciones = [...MAPAS].sort(() => Math.random() - 0.5).slice(0, 3);
+  m.votacion = { opciones, votos: {}, hasta: Date.now() + VOTE_MS };
+  if (VOTE_MS === 0) resolverVotacion(m);
+}
+function resolverVotacion(m) {
+  if (!m.votacion || m.mapa) return;
+  const cuenta = Object.fromEntries(m.votacion.opciones.map(o => [o, 0]));
+  for (const v of Object.values(m.votacion.votos)) if (v in cuenta) cuenta[v]++;
+  const max = Math.max(...Object.values(cuenta));
+  const empatadas = m.votacion.opciones.filter(o => cuenta[o] === max);
+  m.mapa = empatadas[Math.random() * empatadas.length | 0];
   guardar();
 }
 
@@ -163,6 +183,7 @@ function limpiar() {
   const ahora = Date.now();
   for (const m in MODOS) colas[m] = colas[m].filter(id => enLinea(id) && !partidaDe(id));
   for (const p of db.matches.filter(activa)) {
+    if (p.votacion && !p.mapa && ahora > p.votacion.hasta) resolverVotacion(p);
     if (p.estado === 'aceptando' && ahora > p.limite) {
       cancelar(p, 'Alguien no aceptó a tiempo.', p.aceptaron);
       formar(p.modo);
@@ -199,12 +220,21 @@ const ficha = id => { const j = db.players[id] || { name: 'Jugador', avatar: '',
 function vistaPartida(m, yo) {
   const lado = m.equipos.a.includes(yo) ? 'a' : 'b';
   const v = {
-    id: m.id, modo: m.modo, mapa: m.mapa, estado: m.estado, motivo: m.motivo, marcador: m.marcador, restante: Math.max(0, Math.ceil((m.limite - Date.now()) / 1000)),
+    id: m.id, modo: m.modo, mapa: m.mapa || null, estado: m.estado, motivo: m.motivo, marcador: m.marcador, restante: Math.max(0, Math.ceil((m.limite - Date.now()) / 1000)),
     yoAcepte: m.aceptaron.includes(yo), equipo: lado,
     a: m.equipos.a.map(id => ({ ...ficha(id), acepto: m.aceptaron.includes(id) })),
     b: m.equipos.b.map(id => ({ ...ficha(id), acepto: m.aceptaron.includes(id) }))
   };
-  if (m.estado === 'esperando' || m.estado === 'en_juego') {
+  if (m.votacion) {
+    const n = o => Object.values(m.votacion.votos).filter(x => x === o).length;
+    v.votacion = {
+      opciones: m.votacion.opciones.map(o => ({ mapa: o, votos: n(o) })),
+      miVoto: m.votacion.votos[yo] || null,
+      cerrada: Boolean(m.mapa),
+      restante: Math.max(0, Math.ceil((m.votacion.hasta - Date.now()) / 1000))
+    };
+  }
+  if ((m.estado === 'esperando' && (!m.votacion || m.mapa)) || m.estado === 'en_juego') {   // la conexión se entrega cuando termina la votación del mapa
     v.conectar = GAME_ADDR ? {
       addr: GAME_ADDR,
       url: `steam://connect/${GAME_ADDR}${GAME_PASS ? '/' + encodeURIComponent(GAME_PASS) : ''}`,
@@ -229,7 +259,7 @@ function estado(yo) {
   const admin = ADMINS.has(yo), b = baneo(yo);
   const libre = !m || !activa(m);
   const sustitutos = b || !libre ? [] : db.matches.filter(x => (x.estado === 'esperando' || x.estado === 'en_juego') && (x.subs || []).length).flatMap(x =>
-    x.subs.map(s => ({ partida: x.id, sale: s.id, modo: x.modo, mapa: x.mapaReal || x.mapa, estado: x.estado, marcador: x.marcador || null,
+    x.subs.map(s => ({ partida: x.id, sale: s.id, modo: x.modo, mapa: x.mapaReal || x.mapa || 'Mapa por votar', estado: x.estado, marcador: x.marcador || null,
       equipo: x.equipos.a.includes(s.id) ? 'a' : 'b', nombre: ficha(s.id).name, mmr: ficha(s.id).mmr })));
   return {
     yo: { ...ficha(yo), partidas: j.games, victorias: j.wins, derrotas: j.losses, admin },
@@ -286,7 +316,14 @@ async function api(req, res, ruta, user) {
       const m = partidaDe(id);
       if (m && m.estado === 'aceptando' && m.id === body.id && !m.aceptaron.includes(id)) {
         m.aceptaron.push(id);
-        if (m.aceptaron.length === jugadoresDe(m).length) Object.assign(m, { estado: 'esperando', limite: Date.now() + WAIT_MS, espera: Date.now() });
+        if (m.aceptaron.length === jugadoresDe(m).length) { Object.assign(m, { estado: 'esperando', limite: Date.now() + WAIT_MS, espera: Date.now() }); abrirVotacion(m); }
+        guardar();
+      }
+    } else if (ruta === '/api/votar') {
+      const m = partidaDe(id);
+      if (m && m.estado === 'esperando' && m.id === body.id && m.votacion && !m.mapa && m.votacion.opciones.includes(body.mapa) && jugadoresDe(m).includes(id)) {
+        m.votacion.votos[id] = body.mapa;
+        if (jugadoresDe(m).every(j => m.votacion.votos[j])) resolverVotacion(m);   // votaron todos: se cierra antes
         guardar();
       }
     } else if (ruta === '/api/cerrar') {
@@ -373,13 +410,17 @@ async function game(req, res, ruta) {
     return out(200, 'ok');
   }
 
-  if (ruta === 'pending') {                             // plugin worldanti_loader: ¿hay una partida lista para cargar modo y mapa?
+  if (ruta === 'pending') {
+    limpiar();                             // plugin worldanti_loader: ¿hay una partida lista para cargar modo y mapa?
     const m = db.matches.filter(x => x.estado === 'esperando').sort((a, b) => a.id - b.id)[0];
-    if (!m || !CODIGOS[m.mapa] || m.entregada) return out(200, '0');   // cada partida se entrega una sola vez (evita bucles de recarga)
+    const ack = Number(form.get('ack')) || 0;     // el plugin confirma cual fue la ultima partida que cargo
+    const confirmada = ack && db.matches.find(x => x.id === ack);
+    if (confirmada && !confirmada.cargada) { confirmada.cargada = true; if (MATCH_CFG[confirmada.modo]) ultimoModo = MATCH_CFG[confirmada.modo]; guardar(); }   // recien ahora se da por cargado ese modo
+    // se entrega una sola vez (evita bucles de recarga), salvo que el plugin no la confirme en REENTREGA_MS (se reinicio o se perdio)
+    if (!m || !CODIGOS[m.mapa] || m.cargada || (m.entregada && Date.now() - m.entregada < REENTREGA_MS)) return out(200, '0');
     m.entregada = Date.now(); guardar();
     const cfg = MATCH_CFG[m.modo], igual = cfg && cfg === ultimoModo ? 1 : 0;   // igual = ya se cargó ese mismo modo antes
-    if (cfg) ultimoModo = cfg;
-    return out(200, `${m.id}|${cfg}|${CODIGOS[m.mapa]}|${igual}`);
+    return out(200, `${m.id}|${cfg}|${CODIGOS[m.mapa]}|${igual}|${jugadoresDe(m).length}`);
   }
 
   if (ruta === 'reserve') {                             // plugin reserve: ¿puede este jugador estar en el servidor?

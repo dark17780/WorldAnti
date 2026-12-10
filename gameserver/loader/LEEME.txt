@@ -1,20 +1,42 @@
-WORLDANTI LOADER (carga solo el modo y el mapa)
-================================================
+WORLDANTI LOADER v3 (carga solo el modo y el mapa, cuando los jugadores ya estan dentro)
+==========================================================================================
 1. Compilalo igual que reserve (ver ../reserve/COMPILAR.txt): copia l4d2_worldanti_loader.sp a
    addons\sourcemod\scripting y arrastralo sobre compile.exe. Los include ya los tienes copiados.
 2. Sube  compiled\l4d2_worldanti_loader.smx  a  left4dead2/addons/sourcemod/plugins/
-   y en la consola:  sm plugins load l4d2_worldanti_loader
-3. En Render > Environment agrega  MATCH_CONFIG  con el nombre de la carpeta del modo, es lo que
-   escribes despues de !match / sm_forcematch (por ejemplo  zonemod). Si no la pones, usa "zonemod".
+   (reemplaza el anterior) y en la consola:  sm plugins reload l4d2_worldanti_loader
+3. Necesitas el server.js de la version anterior (acepta la confirmacion "ack" del plugin).
+4. En Render > Environment:  MATCH_CONFIG  (o MATCH_CONFIG_4V4 / _5V5 / _1V1) con el nombre de la carpeta
+   del modo, es lo que escribes despues de !match / sm_forcematch (por ejemplo zonemod).
    Si lo dejas VACIO, solo cambia el mapa y no carga ningun modo.
 
-Como funciona: cuando todos aceptan la partida (estado "esperando"), la web le dice al plugin el modo y el
-mapa. El plugin ejecuta  sm_forcematch <modo>  y 15 segundos despues  changelevel <mapa>.
-Solo ejecuta nombres con letras, numeros, guion y guion bajo.
+POR QUE v3
+  Con el servidor en reposo (hibernacion) los plugins no se ejecutan hasta que alguien se conecta, asi que la
+  v1 cargaba el modo y cambiaba el mapa justo cuando el primer jugador estaba en la pantalla de carga.
+  Cargar un modo descarga y recarga los plugins y despues fuerza un cambio de mapa: hacerlo con alguien a
+  medio conectar puede dejar la conexion colgada o cargar solo una parte.
 
-Notas:
- - La web sortea la campania (Dead Center, Dark Carnival, Swamp Fever, Hard Rain, The Parish, No Mercy)
-   y carga su primer mapa. La tarjeta de la partida muestra la misma campania.
- - El plugin pregunta cada 5 segundos. Eso mantiene despierta la web de Render mientras el servidor este
-   encendido (consume horas del plan gratis, alcanza para un servicio las 24 h).
- - Si el modo ya estaba cargado, solo cambia el mapa.
+FLUJO
+  Entras a la cola -> aceptas -> votas el mapa -> termina la votacion -> entras al servidor.
+  1. El plugin NO le pregunta nada a la web hasta que haya al menos un jugador DENTRO del juego
+     (ya cargo el mapa; no cuenta a quien sigue en la pantalla de carga).
+  2. En cuanto hay alguien dentro pregunta a la web (cada 2 s). Si hay una partida lista, empieza una cuenta
+     regresiva de 10 segundos con avisos en el chat: "Cargando el modo y el mapa en 10... 5... 3... 2... 1...".
+     Si en ese tiempo el servidor se queda sin jugadores, la cuenta se reinicia cuando vuelva alguien.
+  3. Al llegar a cero carga:
+        - no hay modo cargado         -> sm_forcematch <modo> <mapa>  (carga el modo y va al mapa)
+        - hay OTRO modo cargado       -> sm_forcechangematch <modo> <mapa>  (cambia de modo; recarga los plugins)
+        - ya estaba cargado ese modo  -> solo cambia el mapa
+        - modo vacio en Render        -> solo cambia el mapa
+  4. En cada pregunta posterior le dice a la web cual fue la ultima partida que cargo (ack). Si la web no
+     recibe esa confirmacion en 120 segundos (variable REDELIVER_SECONDS en Render), vuelve a enviar la
+     partida: asi no se pierde si el servidor se reinicio antes de cargar.
+  Solo ejecuta nombres con letras, numeros, guion y guion bajo.
+
+NOTAS
+  - No espera a que entren todos los jugadores: la cuenta de 10 s empieza cuando entra el primero. Quien
+    siga en la pantalla de carga cuando el servidor cargue el modo puede verse afectado; si pasa seguido,
+    sube COUNTDOWN_SECONDS (arriba del .sp).
+  - Un administrador que este dentro tambien dispara la carga.
+  - Los tiempos (COUNTDOWN_SECONDS, POLL_EVERY) estan arriba del .sp por si quieres cambiarlos.
+  - Ya no mantiene despierta la web de Render: abre la pagina antes de jugar (los jugadores ya la tienen
+    abierta para votar el mapa).

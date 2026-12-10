@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="claude:viewport-fit-sides" content="cover">
 <title>WorldAnti</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&display=swap">
+<link rel="preload" href="fonts/anton-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/estilos.css">
 <link rel="stylesheet" href="css/panel.css">
 </head>
@@ -14,6 +14,7 @@
   <a class="logo" href="panel.html">World<span>4</span>Anti</a>
   <nav class="botones">
     <a class="btn" href="#inicio">⌂ Home</a>
+    <button type="button" class="btn oro" id="btn-admin" aria-haspopup="dialog" hidden>Admin<i class="insignia" id="adm-n" hidden></i></button>
     <a class="btn rojo" id="salir" href="auth/logout">Logout</a>
   </nav>
 </div></header>
@@ -50,8 +51,16 @@
   <section class="caja sustitutos" id="sustitutos" hidden><h2>Se buscan sustitutos</h2><div id="sust-lista"></div></section>
   <div id="colas"></div>
 
-  <section class="caja admin" id="admin" hidden><h2>Administración</h2><div id="admin-lista"></div><h3>Baneos activos</h3><div id="admin-bans"></div></section>
 </main>
+<div class="modal" id="admin" role="dialog" aria-modal="true" aria-labelledby="admin-t" hidden>
+  <section class="caja admin">
+    <div class="modal-cab"><h2 id="admin-t">Administración</h2><button type="button" class="btn" id="admin-cerrar" aria-label="Cerrar administración">✕ Cerrar</button></div>
+    <h3>Partidas activas</h3>
+    <div id="admin-lista"></div>
+    <h3>Baneos activos</h3>
+    <div id="admin-bans"></div>
+  </section>
+</div>
 <footer class="wrap">Proyecto universitario sin afiliación con Valve.</footer>
 <script src="js/panel.js"></script>
 <script src="js/particulas.js"></script>
