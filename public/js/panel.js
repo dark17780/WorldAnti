@@ -51,6 +51,73 @@ function htmlPartida(p) {
   return `${cab}<p>Partida cancelada. ${esc(p.motivo || '')}</p><button type="button" class="unirse" data-act="cerrar" data-id="${p.id}">Cerrar</button>`;
 }
 
+
+// ---- Sonido y aviso de "partida encontrada" ----
+// Los navegadores solo dejan sonar un audio despues de que la persona haga clic o pulse una tecla en la pagina.
+// Como para entrar a la cola ya hay que hacer clic, normalmente esta desbloqueado; si se recarga la pagina, se desbloquea con el primer clic.
+const SONIDO = { audio: null, activo: true, pendiente: false, aceptando: false };
+try { SONIDO.activo = localStorage.getItem('wa-sonido') !== '0'; } catch {}
+const TITULO = document.title;
+let avisada = null, parpadeo = false;
+try { avisada = sessionStorage.getItem('wa-avisada'); } catch {}
+
+function sonidoAudio() {
+  if (!SONIDO.audio) { SONIDO.audio = new Audio('audio/partida-encontrada.mp3'); SONIDO.audio.preload = 'auto'; }
+  return SONIDO.audio;
+}
+function sonidoParar() { if (SONIDO.audio) { SONIDO.audio.pause(); SONIDO.audio.currentTime = 0; } }
+function sonidoSonar() {
+  const a = sonidoAudio();
+  sonidoParar();
+  const r = a.play();
+  if (r && r.catch) r.catch(() => { SONIDO.pendiente = true; $('aviso-sonido').hidden = false; });
+}
+function sonidoDesbloquear() {
+  for (const ev of ['pointerdown', 'keydown']) document.removeEventListener(ev, sonidoDesbloquear, true);
+  const a = sonidoAudio();
+  a.muted = true;                      // se reproduce en silencio y se pausa: asi el navegador (Safari incluido) lo deja listo para sonar despues
+  const r = a.play();
+  if (!r || !r.then) { a.muted = false; return; }
+  r.then(() => {
+    a.pause(); a.currentTime = 0; a.muted = false;
+    $('aviso-sonido').hidden = true;
+    if (SONIDO.pendiente && SONIDO.aceptando && SONIDO.activo) sonidoSonar();   // la partida sigue esperando que acepte: que suene ahora
+    SONIDO.pendiente = false;
+  }).catch(() => { a.muted = false; });
+}
+for (const ev of ['pointerdown', 'keydown']) document.addEventListener(ev, sonidoDesbloquear, true);
+
+$('btn-sonido').onclick = () => {
+  SONIDO.activo = !SONIDO.activo;
+  try { localStorage.setItem('wa-sonido', SONIDO.activo ? '1' : '0'); } catch {}
+  if (!SONIDO.activo) sonidoParar();
+  pintarSonido();
+};
+function pintarSonido() {
+  const b = $('btn-sonido');
+  b.textContent = SONIDO.activo ? '🔊 Sonido' : '🔇 Sonido';
+  b.setAttribute('aria-pressed', SONIDO.activo ? 'true' : 'false');
+}
+pintarSonido();
+
+// Suena una sola vez por partida (aunque se recargue la pagina) y la pestana parpadea mientras falte aceptar
+function avisarPartida(p) {
+  const buscando = Boolean(p && p.estado === 'aceptando' && !p.yoAcepte);
+  SONIDO.aceptando = buscando;
+  if (!buscando) {
+    sonidoParar();
+    if (parpadeo) { parpadeo = false; document.title = TITULO; }
+    return;
+  }
+  parpadeo = true;
+  if (String(p.id) === avisada) return;
+  avisada = String(p.id);
+  try { sessionStorage.setItem('wa-avisada', avisada); } catch {}
+  if (SONIDO.activo) sonidoSonar();
+}
+let alterna = false;
+function parpadear() { if (!parpadeo) return; alterna = !alterna; document.title = alterna ? '¡PARTIDA ENCONTRADA!' : TITULO; }
+
 function pintar(e) {
   const yo = e.yo;
   poner('perfil', `${foto(yo, 'grande')}
@@ -73,18 +140,13 @@ function pintar(e) {
   const p = e.partida;
   $('partida').hidden = !p;
   if (p) { poner('partida', htmlPartida(p)); cuentaFin = Date.now() + p.restante * 1000; if (p.votacion) votoFin = Date.now() + p.votacion.restante * 1000; }
+  avisarPartida(p);
   const ocupado = Boolean(p && ['aceptando', 'esperando', 'en_juego'].includes(p.estado));
 
   // Baneo (robocop): no puede entrar a la cola mientras dure
   const ban = e.ban;
   $('ban').hidden = !ban;
   if (ban) $('ban').textContent = `Estás baneado por ${ban.motivo}. Podrás volver a la cola en ${tiempo(ban.restante)}.`;
-
-  // Partidas en curso que necesitan un sustituto (plugin sub: !sub)
-  const sust = e.sustitutos || [];
-  $('sustitutos').hidden = !sust.length;
-  poner('sust-lista', sust.map(s => `<div class="fila admin-fila"><span>${s.modo} · ${esc(s.mapa)} · equipo ${s.equipo.toUpperCase()}${s.marcador ? ` · marcador ${s.marcador.a}–${s.marcador.b}` : ''}<br><small>Reemplaza a ${esc(s.nombre)} (${s.mmr} MMR)</small></span>
-    <span class="der"><button type="button" class="unirse" data-sust="${s.partida}" data-sale="${esc(s.sale)}">Ser sustituto</button></span></div>`).join(''));
 
   const miModo = Object.keys(MODOS).find(m => e.colas[m].some(j => j.id === yo.id));
   for (const m of Object.keys(MODOS)) {
@@ -147,10 +209,6 @@ $('partida').onclick = ev => {
   if (b.dataset.act === 'votar') return pedir('api/votar', { id, mapa: b.dataset.mapa }).catch(sinConexion);
   pedir(b.dataset.act === 'aceptar' ? 'api/aceptar' : 'api/cerrar', { id }).catch(sinConexion);
 };
-$('sust-lista').onclick = ev => {
-  const b = ev.target.closest('[data-sust]');
-  if (b) pedir('api/sustituir', { id: Number(b.dataset.sust), sale: b.dataset.sale }).catch(sinConexion);
-};
 // Ventana de administración (botón "Admin" de la cabecera, solo visible para administradores)
 let abridor = null;
 function cerrarAdmin() {
@@ -207,5 +265,10 @@ setInterval(() => {
     enCurso = false;
   };
   ciclo();
-  setInterval(ciclo, 2000);
+  // El reloj vive en un Worker: los navegadores recortan los temporizadores de una pestana en segundo plano
+  // (a una vez por minuto tras unos minutos), y asi la partida encontrada se vería tarde. Los Workers normalmente no se recortan.
+  let tic = 0;
+  const alTic = () => { tic++; if (tic % 2 === 0) ciclo(); parpadear(); };
+  try { const w = new Worker('js/tick.js'); w.onmessage = alTic; w.onerror = () => { w.terminate(); setInterval(alTic, 1000); }; w.postMessage(1000); }
+  catch { setInterval(alTic, 1000); }
 })();

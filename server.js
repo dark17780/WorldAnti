@@ -7,7 +7,7 @@ const KEY = process.env.STEAM_API_KEY || '';
 const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const STEAM = 'https://steamcommunity.com/openid/login';
 const ROOT = path.join(__dirname, 'public');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.mp4': 'video/mp4', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.mp4': 'video/mp4', '.mp3': 'audio/mpeg', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 const usedNonces = new Set();
 
 const sign = d => crypto.createHmac('sha256', SECRET).update(d).digest('base64url');
@@ -54,7 +54,7 @@ async function steamProfile(id) {
 
 const go = (res, to, headers = {}) => { res.writeHead(302, { Location: to, ...headers }); res.end(); };
 
-// El video se envía por partes (necesario en Safari y iPhone)
+// El video y el audio se envían por partes (necesario en Safari y iPhone)
 function sendVideo(req, res, file) {
   fs.stat(file, (err, st) => {
     if (err) { res.writeHead(404); return res.end(); }
@@ -62,7 +62,7 @@ function sendVideo(req, res, file) {
     const start = m ? Number(m[1]) : 0;
     const end = m && m[2] ? Math.min(Number(m[2]), st.size - 1) : st.size - 1;
     if (start > end) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}` }); return res.end(); }
-    const headers = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 };
+    const headers = { 'Content-Type': TYPES[path.extname(file)], 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 };
     if (m) headers['Content-Range'] = `bytes ${start}-${end}/${st.size}`;
     res.writeHead(m ? 206 : 200, headers);
     fs.createReadStream(file, { start, end }).on('error', () => res.destroy()).pipe(res);
@@ -122,7 +122,7 @@ const jugadoresDe = m => [...m.equipos.a, ...m.equipos.b];
 const partidaDe = id => db.matches.find(m => activa(m) && jugadoresDe(m).includes(id));
 const enLinea = id => Date.now() - (vistos.get(id) || 0) < 15000;
 
-// ---- Baneos y sustitutos (plugins robocop y sub) ----
+// ---- Baneos (plugin robocop) ----
 const MOTIVOS = { GAME_LEFT: 'abandonar la partida', GAME_AFK: 'inactividad', GAME_READYUP: 'no ponerse listo a tiempo', GAME_NOSHOW: 'no presentarse al servidor' };
 const baneo = id => { const b = db.bans[id]; return b && b.hasta > Date.now() ? b : null; };
 const hace = ms => { const m = Math.ceil(ms / 60000); return m < 90 ? `${m} min` : `${Math.round(m / 60)} h`; };
@@ -134,14 +134,6 @@ function banear(id, motivo) {
   guardar();
   return min;
 }
-function pedirSustituto(m, id) {
-  m.subs = m.subs || [];
-  if (!jugadoresDe(m).includes(id) || m.subs.some(x => x.id === id)) return false;
-  m.subs.push({ id, desde: Date.now() });
-  guardar();
-  return true;
-}
-
 function cancelar(m, motivo, reencolar = []) {
   Object.assign(m, { estado: 'cancelada', motivo, fin: Date.now() });
   for (const id of reencolar) if (enLinea(id) && !colas[m.modo].includes(id)) colas[m.modo].push(id);
@@ -257,10 +249,6 @@ function estado(yo) {
     if (!activa(x) && jugadoresDe(x).includes(yo) && !x.vistos.includes(yo) && ahora - x.fin < 600000) { m = x; break; }
   }
   const admin = ADMINS.has(yo), b = baneo(yo);
-  const libre = !m || !activa(m);
-  const sustitutos = b || !libre ? [] : db.matches.filter(x => (x.estado === 'esperando' || x.estado === 'en_juego') && (x.subs || []).length).flatMap(x =>
-    x.subs.map(s => ({ partida: x.id, sale: s.id, modo: x.modo, mapa: x.mapaReal || x.mapa || 'Mapa por votar', estado: x.estado, marcador: x.marcador || null,
-      equipo: x.equipos.a.includes(s.id) ? 'a' : 'b', nombre: ficha(s.id).name, mmr: ficha(s.id).mmr })));
   return {
     yo: { ...ficha(yo), partidas: j.games, victorias: j.wins, derrotas: j.losses, admin },
     online: Object.keys(db.players).filter(enLinea).map(ficha),
@@ -270,7 +258,6 @@ function estado(yo) {
     prueba: TEST_SIZE > 0,
     partida: m ? vistaPartida(m, yo) : null,
     ban: b ? { restante: Math.ceil((b.hasta - ahora) / 1000), motivo: MOTIVOS[b.motivo] || b.motivo } : null,
-    sustitutos,
     bans: admin ? Object.entries(db.bans).filter(([, x]) => x.hasta > ahora).map(([id, x]) => ({ id, nombre: x.nombre, restante: Math.ceil((x.hasta - ahora) / 1000), motivo: MOTIVOS[x.motivo] || x.motivo })) : undefined,
     admin: admin ? db.matches.filter(activa).map(x => ({ id: x.id, modo: x.modo, estado: x.estado, jugadores: jugadoresDe(x).map(id => db.players[id].name) })) : undefined
   };
@@ -329,17 +316,6 @@ async function api(req, res, ruta, user) {
     } else if (ruta === '/api/cerrar') {
       const m = db.matches.find(x => x.id === body.id);
       if (m && !activa(m) && jugadoresDe(m).includes(id) && !m.vistos.includes(id)) { m.vistos.push(id); guardar(); }
-    } else if (ruta === '/api/sustituir') {
-      const m = db.matches.find(x => x.id === body.id && (x.estado === 'esperando' || x.estado === 'en_juego'));
-      const hueco = m && (m.subs || []).find(x => x.id === body.sale);
-      if (hueco && !partidaDe(id) && !baneo(id)) {
-        const lado = m.equipos.a.includes(hueco.id) ? 'a' : 'b';
-        m.equipos[lado] = m.equipos[lado].map(x => x === hueco.id ? id : x);
-        m.subs = m.subs.filter(x => x !== hueco);
-        (m.sustituciones = m.sustituciones || []).push({ sale: hueco.id, entra: id, hora: Date.now() });
-        for (const k in colas) colas[k] = colas[k].filter(x => x !== id);
-        guardar();
-      }
     } else if (ruta === '/api/admin') {
       if (!ADMINS.has(id)) return enviar(403, { error: 'Solo administradores' });
       if (body.accion === 'desbanear' && db.bans[body.jugador]) { delete db.bans[body.jugador]; guardar(); return enviar(200, estado(id)); }
@@ -429,14 +405,6 @@ async function game(req, res, ruta) {
     return json({ client: cliente, isPlayer: esId(id) && (ADMINS.has(id) || db.matches.some(m => activa(m) && jugadoresDe(m).includes(id))) });
   }
 
-  if (ruta === 'asksub') {                              // plugin sub: !sub en el chat del juego
-    let d; try { d = JSON.parse(form.get('subData')); } catch { return out(200, '{green}WorldAnti: {default}No se pudo leer la solicitud.'); }
-    const id = String(d.steamId || '');
-    const m = db.matches.find(x => (x.estado === 'esperando' || x.estado === 'en_juego') && jugadoresDe(x).includes(id));
-    if (!m) return out(200, '{green}WorldAnti: {default}No estas en una partida de WorldAnti.');
-    return out(200, pedirSustituto(m, id) ? '{green}WorldAnti: {default}Se busco un sustituto. Aparece en la web, en Matchmaking.' : '{green}WorldAnti: {default}Ya hay una solicitud de sustituto para ti.');
-  }
-
   if (ruta === 'ban2') {                                // plugin robocop: pide banear a un jugador
     const id = String(form.get('steamId') || ''), motivo = String(form.get('reason') || '');
     const m = db.matches.find(x => (x.estado === 'esperando' || x.estado === 'en_juego') && jugadoresDe(x).includes(id));
@@ -490,7 +458,7 @@ http.createServer(async (req, res) => {
     if (u.pathname.startsWith('/api/')) return api(req, res, u.pathname, readSession(req));
     const file = path.join(ROOT, u.pathname === '/' ? 'index.html' : u.pathname);
     if (!file.startsWith(ROOT + path.sep) || !TYPES[path.extname(file)]) { res.writeHead(404); return res.end('No encontrado'); }
-    if (path.extname(file) === '.mp4') return sendVideo(req, res, file);
+    if (path.extname(file) === '.mp4' || path.extname(file) === '.mp3') return sendVideo(req, res, file);
     fs.readFile(file, (err, data) => {
       res.writeHead(err ? 404 : 200, { 'Content-Type': err ? 'text/plain' : TYPES[path.extname(file)] });
       res.end(err ? 'No encontrado' : data);

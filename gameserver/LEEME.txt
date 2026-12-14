@@ -23,8 +23,8 @@ EN EL SERVIDOR DE JUEGO:
         l4d2_cedapug_rank.smx
     Plugins opcionales (la web ya los soporta; actívalos de uno en uno y prueba):
         l4d2_cedapug_reserve  solo entran jugadores de una partida activa (ver reserve/COMPILAR.txt)
-        l4d2_cedapug_sub      !sub en el chat del juego abre una solicitud de sustituto en la web
         l4d2_cedapug_robocop  banea por abandonar / AFK / no ponerse listo (la web bloquea la cola)
+    (l4d2_cedapug_sub ya no se usa: la web no tiene esa funcion; si lo tenias cargado, descargalo y borra su .smx)
         l4d2_cedapug_restarter  al terminar la partida expulsa a todos y CIERRA el servidor a la fuerza.
                               Solo sirve si tu hosting lo vuelve a encender solo. Con restarter ya no
                               hace falta recargar detect y rank a mano. Pruebalo antes de usarlo.

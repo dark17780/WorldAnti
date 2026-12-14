@@ -36,6 +36,8 @@ NOTAS
   - No espera a que entren todos los jugadores: la cuenta de 10 s empieza cuando entra el primero. Quien
     siga en la pantalla de carga cuando el servidor cargue el modo puede verse afectado; si pasa seguido,
     sube COUNTDOWN_SECONDS (arriba del .sp).
+  - (v4) Despues de confirmar la partida a la web no hace ninguna peticion mas; el estado vive en ConVars porque Zonemod recarga los plugins al cargar un modo.
+    Cada pregunta crea un hilo en el servidor (System2); menos preguntas = menos riesgo de agotar el limite de hilos.
   - Un administrador que este dentro tambien dispara la carga.
   - Los tiempos (COUNTDOWN_SECONDS, POLL_EVERY) estan arriba del .sp por si quieres cambiarlos.
   - Ya no mantiene despierta la web de Render: abre la pagina antes de jugar (los jugadores ya la tienen

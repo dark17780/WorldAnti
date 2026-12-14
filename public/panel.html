@@ -8,6 +8,8 @@
 <link rel="preload" href="fonts/anton-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/estilos.css">
 <link rel="stylesheet" href="css/panel.css">
+<link rel="stylesheet" href="css/navidad.css">
+<script src="js/navidad.js"></script>
 </head>
 <body class="sala">
 <header><div class="wrap">
@@ -43,12 +45,12 @@
     </div>
   </div>
 
-  <h2>Matchmaking</h2>
+  <div class="cab-mm"><h2>Matchmaking</h2><button type="button" class="btn btn-sonido" id="btn-sonido" aria-pressed="true" title="Sonido al encontrar partida">🔊 Sonido</button></div>
   <p class="dim" id="aviso" role="status"></p>
+  <p class="banner" id="aviso-sonido" role="status" hidden>🔇 El navegador bloqueó el sonido de aviso. Haz clic en cualquier parte de la página para activarlo.</p>
   <p class="banner" id="banner" hidden></p>
   <p class="banner ban" id="ban" role="alert" hidden></p>
   <section class="caja partida" id="partida" aria-live="polite" hidden></section>
-  <section class="caja sustitutos" id="sustitutos" hidden><h2>Se buscan sustitutos</h2><div id="sust-lista"></div></section>
   <div id="colas"></div>
 
 </main>
