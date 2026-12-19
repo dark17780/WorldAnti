@@ -28,7 +28,8 @@ const equipoHTML = (lista, titulo, mostrarAcepto) => `<div><h4>${titulo}</h4>${l
 
 function htmlPartida(p) {
   const cab = `<h2>${p.modo}${p.mapa ? ` · ${esc(p.mapa)}` : ''}</h2>`;
-  const equipos = mostrar => `<div class="equipos">${equipoHTML(p.a, p.equipo === 'a' ? 'Tu equipo (A)' : 'Equipo A', mostrar)}${equipoHTML(p.b, p.equipo === 'b' ? 'Tu equipo (B)' : 'Equipo B', mostrar)}</div>`;
+  const bando = l => p.sobrevivientes ? ` <small class="bando">· empieza ${p.sobrevivientes === l ? 'Supervivientes' : 'Infectados'}</small>` : '';   // solo la primera ronda: el juego intercambia los bandos
+  const equipos = mostrar => `<div class="equipos">${equipoHTML(p.a, (p.equipo === 'a' ? 'Tu equipo (A)' : 'Equipo A') + bando('a'), mostrar)}${equipoHTML(p.b, (p.equipo === 'b' ? 'Tu equipo (B)' : 'Equipo B') + bando('b'), mostrar)}</div>`;
   if (p.estado === 'aceptando') return `${cab}<p>Partida encontrada. Acepta en <b id="cuenta"></b> s o se cancelará.</p>${equipos(true)}
     ${p.yoAcepte ? '<p class="dim">Esperando a los demás jugadores…</p>' : `<button type="button" class="enviar grande" data-act="aceptar" data-id="${p.id}">Aceptar partida</button>`}`;
   if (p.estado === 'esperando' || p.estado === 'en_juego') {

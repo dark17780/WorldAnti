@@ -92,6 +92,9 @@ const MODOS = { '4v4': 8, '5v5': 10, '1v1': 2 };
 const MAPAS = ['Dead Center', 'Dark Carnival', 'Swamp Fever', 'Hard Rain', 'The Parish', 'No Mercy'];
 const CODIGOS = { 'Dead Center': 'c1m1_hotel', 'Dark Carnival': 'c2m1_highway', 'Swamp Fever': 'c3m1_plankroad', 'Hard Rain': 'c4m1_milltown_a', 'The Parish': 'c5m1_waterfront', 'No Mercy': 'c8m1_apartment' };   // campaña -> primer mapa
 const nombreModo = v => ((v || '').trim().match(/^[\w-]{1,40}$/) || [''])[0];
+// Qué equipo empieza de Supervivientes en la primera ronda: 'a', 'b' o al azar (SURVIVORS_START, por defecto al azar)
+const SURV_START = ['a', 'b'].includes((process.env.SURVIVORS_START || '').trim().toLowerCase()) ? process.env.SURVIVORS_START.trim().toLowerCase() : 'random';
+const empiezaSurv = () => SURV_START === 'random' ? (Math.random() < 0.5 ? 'a' : 'b') : SURV_START;
 const MATCH_CFG = Object.fromEntries(['4v4', '5v5', '1v1'].map(k => {   // MATCH_CONFIG_4V4 / _5V5 / _1V1; si falta, usa MATCH_CONFIG (por defecto zonemod); vacío = no cargar modo
   const propio = process.env['MATCH_CONFIG_' + k.toUpperCase()];
   return [k, nombreModo(propio !== undefined ? propio : process.env.MATCH_CONFIG === undefined ? 'zonemod' : process.env.MATCH_CONFIG)];
@@ -147,7 +150,7 @@ function formar(modo) {
   const equipos = { a: [], b: [] };
   ids.forEach((id, i) => equipos[i % 4 === 0 || i % 4 === 3 ? 'a' : 'b'].push(id));   // reparto "serpiente" por MMR
   db.matches.push({
-    id: db.next++, modo, mapa: null, estado: 'aceptando',
+    id: db.next++, modo, mapa: null, estado: 'aceptando', sobrevivientes: empiezaSurv(),
     creada: Date.now(), limite: Date.now() + ACCEPT_MS, equipos, aceptaron: [], vistos: [], capitulos: [], delta: {}
   });
   guardar();
@@ -213,7 +216,7 @@ function vistaPartida(m, yo) {
   const lado = m.equipos.a.includes(yo) ? 'a' : 'b';
   const v = {
     id: m.id, modo: m.modo, mapa: m.mapa || null, estado: m.estado, motivo: m.motivo, marcador: m.marcador, restante: Math.max(0, Math.ceil((m.limite - Date.now()) / 1000)),
-    yoAcepte: m.aceptaron.includes(yo), equipo: lado,
+    yoAcepte: m.aceptaron.includes(yo), equipo: lado, sobrevivientes: m.sobrevivientes || null,
     a: m.equipos.a.map(id => ({ ...ficha(id), acepto: m.aceptaron.includes(id) })),
     b: m.equipos.b.map(id => ({ ...ficha(id), acepto: m.aceptaron.includes(id) }))
   };
@@ -403,6 +406,18 @@ async function game(req, res, ruta) {
     let d; try { d = JSON.parse(form.get('data')); } catch { return json({ client: 0, isPlayer: false }); }
     const id = String(d.steamId || ''), cliente = Number(d.client) | 0;
     return json({ client: cliente, isPlayer: esId(id) && (ADMINS.has(id) || db.matches.some(m => activa(m) && jugadoresDe(m).includes(id))) });
+  }
+
+  if (ruta === 'team') {                                // plugin worldanti_teams: ¿en qué bando empieza cada jugador? (solo antes de que empiece la partida)
+    let d; try { d = JSON.parse(form.get('data')); } catch { return json({ teams: {} }); }
+    const teams = {};
+    for (const id of (Array.isArray(d && d.players) ? d.players : []).map(String).filter(esId).slice(0, 16)) {
+      const m = ADMINS.has(id) ? null : db.matches.find(x => x.estado === 'esperando' && jugadoresDe(x).includes(id));
+      if (!m) { teams[id] = 0; continue; }            // 0 = no tocar (administrador, sin partida o la partida ya empezó)
+      if (!m.sobrevivientes) { m.sobrevivientes = empiezaSurv(); guardar(); }   // partidas guardadas antes de esta versión
+      teams[id] = (m.equipos.a.includes(id) ? 'a' : 'b') === m.sobrevivientes ? 2 : 3;   // 2 = Supervivientes, 3 = Infectados
+    }
+    return json({ teams });
   }
 
   if (ruta === 'ban2') {                                // plugin robocop: pide banear a un jugador

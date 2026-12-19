@@ -100,6 +100,7 @@
 .partida h2{margin:0 0 10px;font-size:clamp(30px,3.4vw,44px)}
 .partida h4{margin:0 0 6px;font:600 20px var(--t);letter-spacing:.22em;text-transform:uppercase;color:var(--dim)}
 .partida p{margin:8px 0}
+.bando{font-family:var(--b);font-size:.6em;font-weight:500;letter-spacing:.02em;text-transform:none;opacity:.8;white-space:nowrap}
 .equipos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin:14px 0}
 .votacion{margin:16px 0 8px;padding:14px 16px;border:1px dashed #6a3a10;border-left:4px solid var(--orange);background:rgba(255,106,26,.05)}
 .votacion p{margin:0 0 10px}
