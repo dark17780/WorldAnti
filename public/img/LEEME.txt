@@ -1,2 +1,0 @@
-Imagenes opcionales para las tarjetas (PNG con fondo transparente):
-4v4.png   5v5.png   1v1.png
