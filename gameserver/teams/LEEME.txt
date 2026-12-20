@@ -1,0 +1,15 @@
+l4d2_worldanti_teams  (asignacion automatica de bando, primera ronda)
+
+COMPILAR: igual que el loader. Copia l4d2_worldanti_teams.sp a addons\sourcemod\scripting (junto con las
+carpetas include que ya usas para el loader) y arrastralo sobre compile.exe.
+Copia el .smx a left4dead2/addons/sourcemod/plugins/  y escribe:  sm plugins load l4d2_worldanti_teams
+
+QUE HACE: con el modo ya cargado y ANTES de que empiece la partida, le pregunta a la web en que bando empieza cada
+jugador (Supervivientes o Infectados) y lo mueve una sola vez. Los administradores que entraron por la cola tambien
+se asignan. Quien no es de la partida no se toca. No bloquea el cambio de bando. Cuando detect avisa del inicio, la
+web ya no responde, asi que no reasigna en la segunda ronda ni en otros capitulos.
+
+WEB: variable opcional SURVIVORS_START en Render:  a  = el Equipo A empieza de Supervivientes,
+b = el Equipo B empieza de Supervivientes, vacio = sorteo al formarse cada partida.
+
+DIAGNOSTICO: sm_waequipos (administrador) muestra el estado de cada jugador.

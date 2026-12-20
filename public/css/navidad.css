@@ -1,0 +1,34 @@
+/* Tema de Navidad (solo visual). Todo cuelga de html.navidad: apagado, la pagina queda exactamente igual. */
+
+/* Boton de la cabecera (siempre visible) */
+.btn-navidad{color:#7fe3a4;box-shadow:inset 0 0 0 1px #1f5a3a}
+.btn-navidad:hover{background:#0b2216;box-shadow:inset 0 0 0 1px #3fd07f}
+.btn-navidad[aria-pressed="true"]{background:#0d2a1b;color:#c9ffe0;box-shadow:inset 0 0 0 1px #3fd07f,0 0 16px rgba(63,208,127,.35)}
+header nav .btn-navidad{font-size:19px;padding:10px 20px}
+
+/* Nieve (la dibuja js/navidad.js) */
+#nieve-navidad{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:47}
+
+/* Tinte de fiesta: brillo rojo y verde en las esquinas de abajo */
+html.navidad::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:46;
+  background:radial-gradient(ellipse at 0% 100%,rgba(215,26,26,.20),transparent 45%),radial-gradient(ellipse at 100% 100%,rgba(30,170,95,.18),transparent 45%)}
+
+/* Luces en la cabecera */
+html.navidad header::after{height:12px;bottom:-9px;background-size:120px 12px;background-repeat:repeat-x;background-position:0 0;
+  background-image:
+    radial-gradient(circle at 15px 8px,#ff3b30 0 3.5px,rgba(255,59,48,.35) 4px,transparent 7px),
+    radial-gradient(circle at 45px 8px,#ffd24a 0 3.5px,rgba(255,210,74,.35) 4px,transparent 7px),
+    radial-gradient(circle at 75px 8px,#37e07f 0 3.5px,rgba(55,224,127,.35) 4px,transparent 7px),
+    radial-gradient(circle at 105px 8px,#4aa8ff 0 3.5px,rgba(74,168,255,.35) 4px,transparent 7px);
+  animation:luces-navidad 1.6s ease-in-out infinite alternate}
+@keyframes luces-navidad{from{opacity:.55}to{opacity:1}}
+
+/* Gorro de Santa sobre el logo */
+html.navidad .logo::before{content:"";position:absolute;left:-10px;top:-8px;width:36px;height:30px;transform:rotate(-16deg);pointer-events:none;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 36'%3E%3Cpath d='M6 28C8 12 20 4 32 8c4 1.5 6 5 4 9-6-2-12 3-11 11z' fill='%23d71a1a'/%3E%3Crect x='3' y='25' width='26' height='8' rx='4' fill='%23f4f4f4'/%3E%3Ccircle cx='37' cy='9' r='5' fill='%23f4f4f4'/%3E%3C/svg%3E") center/contain no-repeat}
+
+/* Portada: un poco de verde pino en el velo del video */
+html.navidad .velo{background:radial-gradient(ellipse at 15% 105%,rgba(215,26,26,.4),transparent 55%),radial-gradient(ellipse at 92% 105%,rgba(30,170,95,.30),transparent 50%),linear-gradient(90deg,rgba(0,0,0,.84),rgba(0,0,0,.5) 50%,rgba(0,0,0,.22))}
+
+/* Quien prefiere menos movimiento: luces fijas */
+@media(prefers-reduced-motion:reduce){html.navidad header::after{animation:none;opacity:.9}}

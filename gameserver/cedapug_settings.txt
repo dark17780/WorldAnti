@@ -1,0 +1,5 @@
+"cedapug"
+{
+        "apiKey"                "PON_AQUI_TU_GAME_API_KEY"
+        "url"           "https://TU-WEB.onrender.com/game/"
+}
