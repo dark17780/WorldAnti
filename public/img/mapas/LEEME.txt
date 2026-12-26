@@ -1,0 +1,25 @@
+IMAGENES DE FONDO DE LA VOTACION DE MAPAS
+=========================================
+Pon aqui una imagen por mapa, con EXACTAMENTE estos nombres (formato .jpg).
+Si falta alguna, esa tarjeta muestra un fondo de color propio de la campania, asi que nada se rompe.
+
+  L4D2
+  c1m1_hotel.jpg          Dead Center
+  c6m1_riverbank.jpg      The Passing
+  c2m1_highway.jpg        Dark Carnival
+  c3m1_plankcountry.jpg   Swamp Fever
+  c4m1_milltown_a.jpg     Hard Rain
+  c5m1_waterfront.jpg     The Parish
+  c13m1_alpinecreek.jpg   Cold Stream
+
+  L4D1
+  c8m1_apartment.jpg      No Mercy
+  c9m1_alleys.jpg         Crash Course
+  c10m1_caves.jpg         Death Toll
+  c11m1_greenhouse.jpg    Dead Air
+  c12m1_hilltop.jpg       Blood Harvest
+
+Recomendado: horizontal 16:9, unos 960 x 540 px, menos de 250 KB cada una (JPG calidad 80).
+Las tarjetas de la votacion son grandes: con menos de 640 px de ancho la imagen se veria borrosa.
+La pagina oscurece la imagen para que el nombre se lea bien, no hace falta editarla.
+Para agregar otro mapa hay que tocar server.js (listas L4D2 / L4D1 y CODIGOS) y el color de respaldo en panel.css.

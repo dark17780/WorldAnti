@@ -89,8 +89,12 @@ if (process.env.GAME_SERVER_ADDR && !GAME_ADDR) console.warn('Aviso: GAME_SERVER
 
 // ---- Datos guardados en un archivo JSON (jugadores y partidas) ----
 const MODOS = { '4v4': 8, '5v5': 10, '1v1': 2 };
-const MAPAS = ['Dead Center', 'Dark Carnival', 'Swamp Fever', 'Hard Rain', 'The Parish', 'No Mercy'];
-const CODIGOS = { 'Dead Center': 'c1m1_hotel', 'Dark Carnival': 'c2m1_highway', 'Swamp Fever': 'c3m1_plankroad', 'Hard Rain': 'c4m1_milltown_a', 'The Parish': 'c5m1_waterfront', 'No Mercy': 'c8m1_apartment' };   // campaña -> primer mapa
+const L4D2 = ['Dead Center', 'The Passing', 'Dark Carnival', 'Swamp Fever', 'Hard Rain', 'The Parish', 'Cold Stream'];          // campañas de Left 4 Dead 2
+const L4D1 = ['No Mercy', 'Crash Course', 'Death Toll', 'Dead Air', 'Blood Harvest'];            // campañas de Left 4 Dead 1 (incluidas en L4D2)
+const MAPAS = [...L4D2, ...L4D1];
+const juegoDe = n => L4D1.includes(n) ? 'L4D1' : 'L4D2';
+const barajar = a => { const r = [...a]; for (let i = r.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [r[i], r[j]] = [r[j], r[i]]; } return r; };   // Fisher-Yates: todas las combinaciones tienen la misma probabilidad
+const CODIGOS = { 'Dead Center': 'c1m1_hotel', 'Dark Carnival': 'c2m1_highway', 'Swamp Fever': 'c3m1_plankcountry', 'Hard Rain': 'c4m1_milltown_a', 'The Parish': 'c5m1_waterfront', 'The Passing': 'c6m1_riverbank', 'Cold Stream': 'c13m1_alpinecreek', 'No Mercy': 'c8m1_apartment', 'Crash Course': 'c9m1_alleys', 'Death Toll': 'c10m1_caves', 'Dead Air': 'c11m1_greenhouse', 'Blood Harvest': 'c12m1_hilltop' };   // campaña -> primer mapa
 const nombreModo = v => ((v || '').trim().match(/^[\w-]{1,40}$/) || [''])[0];
 // Qué equipo empieza de Supervivientes en la primera ronda: 'a', 'b' o al azar (SURVIVORS_START, por defecto al azar)
 const SURV_START = ['a', 'b'].includes((process.env.SURVIVORS_START || '').trim().toLowerCase()) ? process.env.SURVIVORS_START.trim().toLowerCase() : 'random';
@@ -157,10 +161,10 @@ function formar(modo) {
 }
 
 const VOTAN = new Set(['4v4', '5v5']);   // modos con votación de mapa
-// Votación de mapa: 3 opciones al azar; gana la más votada (empate o sin votos: al azar entre las empatadas)
+// Votación de mapa: 3 opciones (2 de L4D2 y 1 de L4D1, al azar y en orden al azar); gana la más votada (empate o sin votos: al azar entre las empatadas)
 function abrirVotacion(m) {
   if (!VOTAN.has(m.modo)) { m.mapa = MAPAS[Math.random() * MAPAS.length | 0]; return; }   // 1v1: son solo 2, el mapa va al azar sin votación
-  const opciones = [...MAPAS].sort(() => Math.random() - 0.5).slice(0, 3);
+  const opciones = barajar([...barajar(L4D2).slice(0, 2), ...barajar(L4D1).slice(0, 1)]);
   m.votacion = { opciones, votos: {}, hasta: Date.now() + VOTE_MS };
   if (VOTE_MS === 0) resolverVotacion(m);
 }
@@ -223,7 +227,7 @@ function vistaPartida(m, yo) {
   if (m.votacion) {
     const n = o => Object.values(m.votacion.votos).filter(x => x === o).length;
     v.votacion = {
-      opciones: m.votacion.opciones.map(o => ({ mapa: o, votos: n(o) })),
+      opciones: m.votacion.opciones.map(o => ({ mapa: o, votos: n(o), juego: juegoDe(o), codigo: CODIGOS[o] || '' })),
       miVoto: m.votacion.votos[yo] || null,
       cerrada: Boolean(m.mapa),
       restante: Math.max(0, Math.ceil((m.votacion.hasta - Date.now()) / 1000))

@@ -26,7 +26,34 @@ $('colas').innerHTML = Object.entries(MODOS).map(([m, tipo]) => `
 const equipoHTML = (lista, titulo, mostrarAcepto) => `<div><h4>${titulo}</h4>${lista.map(j =>
   `<div class="fila">${foto(j)}<b>${esc(j.name)}</b><small>${j.mmr} MMR</small>${mostrarAcepto ? `<span class="der">${j.acepto ? '✔' : '…'}</span>` : ''}</div>`).join('')}</div>`;
 
+// Datos de cada mapa para la tarjeta "Match activo" (la imagen sale de /img/mapas/<codigo>.jpg; si falta, se ve el color de la campaña)
+const MAPA_INFO = { 'Dead Center': ['c1m1_hotel', 'L4D2'], 'The Passing': ['c6m1_riverbank', 'L4D2'], 'Dark Carnival': ['c2m1_highway', 'L4D2'], 'Swamp Fever': ['c3m1_plankcountry', 'L4D2'], 'Hard Rain': ['c4m1_milltown_a', 'L4D2'], 'The Parish': ['c5m1_waterfront', 'L4D2'], 'Cold Stream': ['c13m1_alpinecreek', 'L4D2'], 'No Mercy': ['c8m1_apartment', 'L4D1'], 'Crash Course': ['c9m1_alleys', 'L4D1'], 'Death Toll': ['c10m1_caves', 'L4D1'], 'Dead Air': ['c11m1_greenhouse', 'L4D1'], 'Blood Harvest': ['c12m1_hilltop', 'L4D1'] };
+const FORMATO = { '4v4': '4V4 Versus', '5v5': '5V5 Versus', '1v1': '1V1 Duelo' };
+let miId = '';
+// "Match activo": la partida ya tiene mapa (votación cerrada, o 1v1 sin votación) y los jugadores se conectan o juegan
+const esActivo = p => (p.estado === 'esperando' || p.estado === 'en_juego') && !(p.votacion && !p.votacion.cerrada);
+
+function htmlActivo(p) {
+  const c = p.conectar || {}, v = p.votacion, info = MAPA_INFO[p.mapa] || ['', 'L4D2'];
+  const bando = l => p.sobrevivientes ? `<small>empieza ${p.sobrevivientes === l ? 'Supervivientes' : 'Infectados'}</small>` : '';   // solo la primera ronda: el juego intercambia los bandos
+  const fila = j => `<div class="fila${j.id === miId ? ' yo' : ''}">${foto(j)}<b>${esc(j.name)}${j.id === miId ? ' (tú)' : ''}</b><small>${j.mmr}</small></div>`;
+  const col = (l, lista) => `<div class="a-col"><h4>${p.equipo === l ? `Tu equipo (${l.toUpperCase()})` : `Equipo ${l.toUpperCase()}`}${bando(l)}</h4>${lista.map(fila).join('')}</div>`;
+  const estado = !c.addr ? 'El servidor de juego todavía no está configurado.'
+    : p.estado === 'esperando' ? 'El servidor está listo. Conéctate y la partida empieza cuando estén todos.' : 'Partida en curso.';
+  const marc = p.marcador ? `<div><dt>Marcador</dt><dd class="marcador">A <b>${p.marcador.a}</b> – <b>${p.marcador.b}</b> B</dd></div>` : '';
+  const votos = v ? `<div class="resvoto"><dt>Mapa elegido por votación</dt><dd class="chips">${v.opciones.map(o =>
+    `<span class="chip${o.mapa === p.mapa ? ' gana' : ''}">${esc(o.mapa)} <b>${o.votos}</b></span>`).join('')}</dd></div>` : '';
+  const pie = c.addr ? `<div class="a-pie conectar"><div class="srv"><small>Servidor</small><code>${esc(c.cmd)}</code></div>
+      <div class="btns"><a class="enviar grande enlace" href="${esc(c.url)}">Conectar al servidor</a><button type="button" class="unirse" data-act="copiar" data-cmd="${esc(c.cmd)}">Copiar comando</button></div></div>`
+    : '<div class="a-pie"><p class="dim">El servidor de juego todavía no está configurado.</p></div>';
+  return `<h2 class="cab-act"><i></i>Match activo · ${p.modo}${p.mapa ? ` · ${esc(p.mapa)}` : ''}</h2>
+    <div class="activo"><div class="a-izq"><div class="a-foto${info[1] === 'L4D1' ? ' l4d1' : ''}" data-c="${esc(info[0].split('m')[0])}" style="--img:url('/img/mapas/${esc(info[0] || 'x')}.jpg')"><em>${info[1]}</em><strong>${esc(p.mapa || '')}</strong></div>
+      <dl class="a-datos"><div><dt>Formato</dt><dd>${FORMATO[p.modo] || esc(p.modo)}</dd></div><div><dt>Estado</dt><dd>${estado}</dd></div>${marc}${votos}</dl></div>
+      <div class="a-der"><div class="a-cols">${col('a', p.a)}${col('b', p.b)}</div>${pie}</div></div>`;
+}
+
 function htmlPartida(p) {
+  if (esActivo(p)) return htmlActivo(p);
   const cab = `<h2>${p.modo}${p.mapa ? ` · ${esc(p.mapa)}` : ''}</h2>`;
   const bando = l => p.sobrevivientes ? ` <small class="bando">· empieza ${p.sobrevivientes === l ? 'Supervivientes' : 'Infectados'}</small>` : '';   // solo la primera ronda: el juego intercambia los bandos
   const equipos = mostrar => `<div class="equipos">${equipoHTML(p.a, (p.equipo === 'a' ? 'Tu equipo (A)' : 'Equipo A') + bando('a'), mostrar)}${equipoHTML(p.b, (p.equipo === 'b' ? 'Tu equipo (B)' : 'Equipo B') + bando('b'), mostrar)}</div>`;
@@ -37,9 +64,15 @@ function htmlPartida(p) {
     const conectar = v && !v.cerrada ? '<p class="dim">Los datos para conectarte aparecerán cuando termine la votación.</p>' : c.addr ? `<a class="enviar grande enlace" href="${esc(c.url)}">Conectar al servidor</a>
       <button type="button" class="unirse" data-act="copiar" data-cmd="${esc(c.cmd)}">Copiar comando</button><code>${esc(c.cmd)}</code>`
       : '<p class="dim">El servidor de juego todavía no está configurado.</p>';
-    const votar = v && !v.cerrada ? `<div class="votacion"><p>Vota el mapa. Se cierra en <b id="cuenta-voto"></b> s.</p><div class="votos">${v.opciones.map(o =>
-      `<button type="button" class="voto${v.miVoto === o.mapa ? ' elegido' : ''}" data-act="votar" data-id="${p.id}" data-mapa="${esc(o.mapa)}"><span>${esc(o.mapa)}</span><b>${o.votos}</b></button>`).join('')}</div></div>`
-      : v ? `<p class="dim">Mapa elegido por votación: ${v.opciones.map(o => `${esc(o.mapa)} (${o.votos})`).join(' · ')}</p>` : '';
+    const totalVotos = v ? v.opciones.reduce((s, o) => s + o.votos, 0) : 0;
+    const votar = v && !v.cerrada ? `<div class="votacion"><div class="vhead"><h3>Vota el mapa</h3><p>Se cierra en <b id="cuenta-voto"></b> s</p></div><div class="votos">${v.opciones.map((o, i) =>
+      `<button type="button" class="voto ${o.juego === 'L4D1' ? 'l4d1' : 'l4d2'}${v.miVoto === o.mapa ? ' elegido' : ''}" data-act="votar" data-id="${p.id}" data-mapa="${esc(o.mapa)}" data-c="${esc((o.codigo || '').split('m')[0])}" style="--img:url('/img/mapas/${esc(o.codigo || 'x')}.jpg')">
+        <i class="vjuego">${esc(o.juego || 'L4D2')}</i><em class="vnum">0${i + 1}</em>
+        <strong>${esc(o.mapa)}</strong><code>${esc(o.codigo || '')}</code>
+        <span class="barra"><u style="width:${totalVotos ? Math.round(o.votos / totalVotos * 100) : 0}%"></u></span>
+        <span class="vpie"><small>${v.miVoto === o.mapa ? '✓ Tu voto' : 'Votar'}</small><b>${o.votos}</b></span></button>`).join('')}</div></div>`
+      : v ? `<div class="resvoto"><p class="dim">Mapa elegido por votación</p><div class="chips">${v.opciones.map(o =>
+        `<span class="chip${o.mapa === p.mapa ? ' gana' : ''}">${esc(o.mapa)} <small>${esc(o.juego || 'L4D2')}</small> <b>${o.votos}</b></span>`).join('')}</div></div>` : '';
     const marc = p.marcador ? `<p class="marcador">Marcador A <b>${p.marcador.a}</b> – <b>${p.marcador.b}</b> B</p>` : '';
     return `${cab}<p>${p.estado === 'esperando' ? 'Entra al servidor. La partida empieza cuando estén todos.' : 'Partida en curso.'}</p>${votar}${marc}${equipos(false)}<div class="conectar">${conectar}</div>`;
   }
@@ -121,6 +154,7 @@ function parpadear() { if (!parpadeo) return; alterna = !alterna; document.title
 
 function pintar(e) {
   const yo = e.yo;
+  miId = yo.id || '';
   poner('perfil', `${foto(yo, 'grande')}
     <div><h3>${esc(yo.name)}</h3><span class="rango">${rango(yo.mmr)}</span><br><span class="mmr-azul">${yo.mmr}</span> <small>MMR</small>
     ${yo.id ? `<br><small>SteamID ${esc(yo.id)}</small>` : ''}</div>
@@ -140,6 +174,8 @@ function pintar(e) {
   // Partida activa o resultado reciente
   const p = e.partida;
   $('partida').hidden = !p;
+  $('partida').classList.toggle('modo-activo', Boolean(p && esActivo(p)));
+  $('colas').hidden = Boolean(p && (p.estado === 'esperando' || p.estado === 'en_juego'));   // solo para los jugadores de la partida: el servidor no manda partida a nadie más
   if (p) { poner('partida', htmlPartida(p)); cuentaFin = Date.now() + p.restante * 1000; if (p.votacion) votoFin = Date.now() + p.votacion.restante * 1000; }
   avisarPartida(p);
   const ocupado = Boolean(p && ['aceptando', 'esperando', 'en_juego'].includes(p.estado));
